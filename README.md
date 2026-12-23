@@ -112,6 +112,26 @@ Ringkasan langkah produksi (checklist lengkap: [`docs/deployment.md`](./docs/dep
 4. Jalankan service dengan `Restart=on-failure`, `ExecStart=/opt/bootcamp-be/api`, lalu arahkan reverse proxy HTTPS ke `127.0.0.1:8080`.
 5. Kirim `SIGTERM` saat deploy/restart; aplikasi sudah menangani graceful shutdown.
 
+### Deploy gratis untuk demo/UAT
+
+Untuk demo, lomba, atau UAT kampus, stack ini bisa dijalankan dengan layanan free tier:
+
+- **Backend (Docker)** — platform container free tier seperti Render, Koyeb, Railway, atau Fly.io. Repo ini sudah punya `Dockerfile`.
+- **PostgreSQL** — layanan database free tier seperti Neon atau Supabase, atau database bawaan platform container.
+- **Frontend** — Vercel, Netlify, atau Cloudflare Pages free tier.
+
+Batasan yang harus diantisipasi:
+
+- Backend free tier bisa **tidur/cold start** saat idle sehingga request pertama lambat.
+- Database gratis biasanya dibatasi storage dan koneksi, bahkan bisa pause/expired. Jangan pakai untuk data pelanggan asli.
+- Kecilkan `DB_MAX_CONNS` (mis. 3–5) agar tidak menghabiskan kuota koneksi database gratis.
+- Tidak ada SLA/backup sungguhan; anggap data demo bisa hilang kapan saja.
+- Migrasi tetap dijalankan manual dari mesin lokal/CLI ke database produksi sebelum container start.
+- Jika FE dan BE berbeda domain, cookie login bisa tidak terkirim. Gunakan `COOKIE_SAME_SITE=None` + `COOKIE_SECURE=true` dengan cek Origin yang benar, atau satukan domain lewat reverse proxy (lihat OD-05 di `docs/decisions.md`).
+- `APP_ENV=production` tetap mewajibkan `JWT_SECRET` acak, CORS HTTPS, dan `DATABASE_URL` dengan SSL.
+
+Kalau nanti dipakai UMKM beneran, pindah ke VPS murah atau paket berbayar termurah supaya layanan tidak tidur dan ada backup.
+
 ### Environment produksi minimum
 
 ```env
