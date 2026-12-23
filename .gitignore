@@ -1,0 +1,16 @@
+# Secrets & environment lokal
+.env
+.env.*
+!.env.example
+
+# Build & artefak
+bin/
+tmp/
+coverage.out
+*.test
+*.out
+
+# Editor / OS
+.idea/
+.vscode/
+.DS_Store

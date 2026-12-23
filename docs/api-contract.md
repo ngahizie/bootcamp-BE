@@ -1,0 +1,372 @@
+# REST API Contract — Backend (`bootcamp-BE`)
+
+Kontrak resmi antara `bootcamp-BE` dan `bootcamp-FE`. Mengikuti `../Docs/api-contract.md` dengan klarifikasi backend di `decisions.md` (cookie auth, kode booking acak, granularitas slot, estimasi antrean nullable, `enable_staff_selection`).
+
+- Base Path: `/api/v1`
+- Content-Type: `application/json; charset=utf-8`
+- Field JSON: `snake_case` sesuai kontrak di bawah
+- Tanggal: `YYYY-MM-DD`; Jam: `HH:MM` 24-jam zona waktu usaha; Timestamp: RFC3339 dengan offset (`2026-12-23T09:00:00+07:00`)
+- Auth admin: cookie `admin_session` (HttpOnly). Request FE wajib `credentials: 'include'`; **tidak ada** `access_token` di body login.
+
+## 1. Envelope & Error Standar
+
+### 1.1 Sukses
+```json
+{ "success": true, "data": {}, "meta": {} }
+```
+`meta` opsional.
+
+### 1.2 Error
+```json
+{
+  "success": false,
+  "error": {
+    "code": "SLOT_ALREADY_BOOKED",
+    "message": "Maaf, slot jam ini baru saja terisi. Silakan pilih jam lain",
+    "details": {}
+  }
+}
+```
+
+### 1.3 Kode Error
+
+| HTTP | `error.code` | Arti |
+|---|---|---|
+| 400 | `VALIDATION_ERROR` | Payload/query/path tidak valid (nama, WA, format tanggal/jam, UUID, field tidak dikenal, body terlalu besar) |
+| 400 | `SERVICE_INACTIVE` | Layanan tidak ada/nonaktif untuk usaha tersebut |
+| 400 | `OUTSIDE_OPERATIONAL_HOURS` | Tanggal libur, di luar jam buka/tutup, memotong istirahat, atau melanggar buffer waktu |
+| 400 | `INVALID_STATUS_TRANSITION` | Transisi status tidak diizinkan |
+| 401 | `UNAUTHORIZED` | Cookie/token hilang, tidak valid, atau kedaluwarsa |
+| 403 | `FORBIDDEN` | Origin/CSRF tidak valid atau aksi ditolak kebijakan |
+| 404 | `NOT_FOUND` | Usaha, layanan, booking, atau resource admin (termasuk milik tenant lain) tidak ditemukan |
+| 409 | `SLOT_ALREADY_BOOKED` | Slot beririsan dengan booking aktif lain |
+| 413 | `PAYLOAD_TOO_LARGE` | Body request melebihi batas 1 MB |
+| 415 | `UNSUPPORTED_MEDIA_TYPE` | Endpoint dengan body JSON menerima Content-Type selain `application/json` |
+| 429 | `RATE_LIMITED` | Melebihi rate limit per IP atau batas 3 booking aktif per WA per tanggal |
+| 500 | `INTERNAL_ERROR` | Kesalahan internal server (tanpa detail internal; sertakan `request_id`) |
+
+- `429` menyertakan header `Retry-After` (detik).
+- Error `500` hanya memuat pesan generik; detail (error SQL/stack) hanya di log server dengan `request_id`.
+- Resource milik tenant lain pada endpoint admin dikembalikan `404 NOT_FOUND`, bukan `403`, untuk mencegah enumerasi.
+
+## 2. Endpoint Publik
+
+### 2.1 Health Check
+`GET /healthz`
+
+Response `200`:
+```json
+{ "status": "ok", "database": "up", "timezone": "Asia/Jakarta" }
+```
+Jika DB down → `503` dengan `status: "degraded"`, `database: "down"` (tanpa detail koneksi/error).
+
+### 2.2 Profil Usaha & Layanan Aktif
+`GET /api/v1/businesses/:slug`
+
+Response `200`:
+```json
+{
+  "success": true,
+  "data": {
+    "business": {
+      "id": "b1a2c3d4-...",
+      "slug": "pangkas-rapi-studio",
+      "nama_usaha": "Pangkas Rapi Studio",
+      "deskripsi": "Barbershop lokal modern & rapi tanpa antre lama.",
+      "alamat": "Jl. Buah Batu No. 128, Bandung",
+      "link_gmaps": "https://maps.google.com/?q=Pangkas+Rapi+Studio+Bandung",
+      "no_wa": "6281234567890",
+      "jam_buka": "09:00",
+      "jam_tutup": "20:00",
+      "jam_istirahat_mulai": "12:00",
+      "jam_istirahat_selesai": "13:00",
+      "hari_libur_rutin": [1],
+      "tanggal_libur_khusus": ["2026-12-25"],
+      "enable_staff_selection": false,
+      "timezone": "Asia/Jakarta"
+    },
+    "services": [
+      {
+        "id": "s1...",
+        "nama_layanan": "Potong Rambut Reguler",
+        "harga": 35000,
+        "durasi_menit": 30
+      }
+    ]
+  }
+}
+```
+- `hari_libur_rutin`: array integer unik 0–6 (0=Minggu..6=Sabtu).
+- `tanggal_libur_khusus`: array string `YYYY-MM-DD` terurut.
+- Hanya layanan `is_active=true` yang dikembalikan.
+- `no_wa` usaha adalah nomor publik usaha (bukan nomor pelanggan).
+
+### 2.3 Daftar Slot Kosong
+`GET /api/v1/businesses/:slug/slots?service_id={uuid}&date={YYYY-MM-DD}`
+
+- Query wajib keduanya; `service_id` harus layanan aktif milik usaha; `date` format valid.
+- Kandidat slot setiap `SLOT_GRANULARITY_MINUTES` (default 15 menit) mulai `jam_buka`; hanya slot yang seluruh rentang `[jam_mulai, jam_selesai)` valid sesuai `prd.md` §4.1 yang dikembalikan.
+- Tanggal lampau/libur: `is_holiday` atau `slots: []` (tanggal lampau → `slots: []`).
+- Response `200`:
+```json
+{
+  "success": true,
+  "data": {
+    "date": "2026-12-23",
+    "is_holiday": false,
+    "holiday_reason": null,
+    "service_id": "s1...",
+    "durasi_menit": 30,
+    "slots": [
+      { "jam_mulai": "09:00", "jam_selesai": "09:30" },
+      { "jam_mulai": "09:15", "jam_selesai": "09:45" }
+    ]
+  }
+}
+```
+- `holiday_reason`: `"weekly"` / `"special"` / `null` (nilai final ditetapkan di service; FE hanya menampilkan status libur). Jika `is_holiday=true`, `slots` selalu `[]`.
+- Error: `404 NOT_FOUND` (usaha/layanan tidak ada), `400 VALIDATION_ERROR` / `SERVICE_INACTIVE`, `429 RATE_LIMITED`.
+
+### 2.4 Buat Booking Online
+`POST /api/v1/bookings`
+
+Request:
+```json
+{
+  "business_slug": "pangkas-rapi-studio",
+  "service_id": "s1...",
+  "tanggal": "2026-12-23",
+  "jam_mulai": "10:30",
+  "nama_pelanggan": "Budi Santoso",
+  "no_wa": "081234567890",
+  "catatan": "Potong samping tipis 1 cm"
+}
+```
+Ketentuan:
+- `jam_selesai` dihitung server; client tidak mengirim `jam_selesai`.
+- Field tak dikenal ditolak (`400 VALIDATION_ERROR`); body maks 1 MB.
+- `no_wa` dinormalisasi; `catatan` kosong/absen → `null`.
+- Validasi berurutan sesuai `prd.md` §4.2 (layanan → format → waktu → bentrok → batas WA).
+
+Response `201`:
+```json
+{
+  "success": true,
+  "data": {
+    "kode_booking": "INV-7K4M92",
+    "status": "menunggu",
+    "sumber": "online",
+    "tanggal": "2026-12-23",
+    "jam_mulai": "10:30",
+    "jam_selesai": "11:00",
+    "nama_pelanggan": "Budi Santoso",
+    "no_wa_masked": "0812-****-7890",
+    "service": {
+      "id": "s1...",
+      "nama_layanan": "Potong Rambut Reguler",
+      "harga": 35000,
+      "durasi_menit": 30
+    },
+    "nama_usaha": "Pangkas Rapi Studio"
+  }
+}
+```
+- Response publik tidak pernah memuat nomor WA penuh.
+- Error: `400` (`VALIDATION_ERROR`/`SERVICE_INACTIVE`/`OUTSIDE_OPERATIONAL_HOURS`), `404`, `409` (`SLOT_ALREADY_BOOKED`), `429` (`RATE_LIMITED`).
+
+### 2.5 Tiket & Status Antrean Publik
+`GET /api/v1/bookings/:kode_booking`
+
+Response `200`:
+```json
+{
+  "success": true,
+  "data": {
+    "kode_booking": "INV-7K4M92",
+    "status": "menunggu",
+    "sumber": "online",
+    "tanggal": "2026-12-23",
+    "jam_mulai": "10:30",
+    "jam_selesai": "11:00",
+    "estimasi_antrean_ke": 3,
+    "nama_pelanggan": "Budi Santoso",
+    "no_wa_masked": "0812-****-7890",
+    "catatan": "Potong samping tipis 1 cm",
+    "service": {
+      "id": "s1...",
+      "nama_layanan": "Potong Rambut Reguler",
+      "harga": 35000,
+      "durasi_menit": 30
+    },
+    "business": {
+      "slug": "pangkas-rapi-studio",
+      "nama_usaha": "Pangkas Rapi Studio",
+      "alamat": "Jl. Buah Batu No. 128, Bandung",
+      "link_gmaps": "https://maps.google.com/?q=Pangkas+Rapi+Studio+Bandung"
+    }
+  }
+}
+```
+- `no_wa_masked` wajib; `no_wa` penuh tidak pernah dikirim.
+- `estimasi_antrean_ke`: integer 1-based untuk status aktif; `null` untuk status `selesai`/`batal`.
+- Kode booking adalah capability token acak; rate limit 30/menit/IP.
+- Error: `404 NOT_FOUND` (kode tidak ada), `429`.
+
+## 3. Auth Admin
+
+### 3.1 Login
+`POST /api/v1/auth/login`
+
+Request:
+```json
+{ "email": "owner@pangkasrapi.test", "password": "demo12345" }
+```
+Response `200`:
+```json
+{
+  "success": true,
+  "data": {
+    "user": {
+      "id": "u1...",
+      "email": "owner@pangkasrapi.test",
+      "business_id": "b1a2c3d4-...",
+      "nama_usaha": "Pangkas Rapi Studio"
+    },
+    "expires_in": 86400
+  }
+}
+```
+Header response: `Set-Cookie: admin_session=<jwt>; Path=/; HttpOnly; SameSite=Lax; [Secure]; Max-Age=86400`.
+- **Tidak ada `access_token` di body** (keputusan ADR-003). FE cukup menyimpan state `user` di memori dan memanggil `GET /auth/me` saat load.
+- Gagal kredensial → `401 UNAUTHORIZED` dengan pesan generik `"Email atau password salah"` (tidak membedakan email tidak ada vs password salah).
+- Rate limit 5/menit/IP → `429 RATE_LIMITED` + `Retry-After`.
+
+### 3.2 Cek Sesi
+`GET /api/v1/auth/me` (cookie valid wajib)
+
+Response `200`: `{ success: true, data: { user: {...}, business: {...ringkas...} } }`.
+Tanpa/invalid/expired cookie → `401 UNAUTHORIZED`.
+
+### 3.3 Logout
+`POST /api/v1/auth/logout` (cookie valid; mutasi wajib lolos cek Origin)
+
+Response `200`: `{ success: true, data: { message: "Berhasil keluar" } }` + `Set-Cookie` yang meng-expire `admin_session`.
+
+## 4. Endpoint Admin (Wajib Cookie Valid + `business_id` dari JWT)
+
+Semua endpoint `/api/v1/admin/*`:
+- Tanpa cookie valid → `401 UNAUTHORIZED`.
+- Mutasi (`POST`/`PUT`/`PATCH`/`DELETE`) wajib `Origin`/`Referer` sesuai whitelist → jika tidak, `403 FORBIDDEN`.
+- `business_id` **tidak pernah** diterima dari body/query/path. Resource tenant lain → `404 NOT_FOUND`.
+
+### 4.1 Daftar Antrean Harian
+`GET /api/v1/admin/bookings?date={YYYY-MM-DD}&status={all|menunggu|sedang_dilayani|selesai|batal}`
+
+- Default `date` = hari ini di timezone usaha; `status=all`; urut `jam_mulai ASC, created_at ASC, id ASC`.
+- `summary` menghitung seluruh booking pada tanggal tersebut (tidak terfilter status), sedangkan `bookings` mengikuti filter `status`.
+- Response `200`:
+```json
+{
+  "success": true,
+  "data": {
+    "date": "2026-12-23",
+    "summary": { "total": 8, "menunggu": 4, "sedang_dilayani": 1, "selesai": 2, "batal": 1 },
+    "bookings": [
+      {
+        "id": "bk1...",
+        "kode_booking": "INV-7K4M92",
+        "tanggal": "2026-12-23",
+        "jam_mulai": "10:30",
+        "jam_selesai": "11:00",
+        "nama_pelanggan": "Budi Santoso",
+        "no_wa": "6281234567890",
+        "catatan": "Potong samping tipis 1 cm",
+        "status": "menunggu",
+        "sumber": "online",
+        "service": {
+          "id": "s1...",
+          "nama_layanan": "Potong Rambut Reguler",
+          "harga": 35000,
+          "durasi_menit": 30
+        },
+        "created_at": "2026-12-23T08:15:00+07:00",
+        "updated_at": "2026-12-23T08:15:00+07:00"
+      }
+    ]
+  }
+}
+```
+- `no_wa` penuh hanya boleh ada di response admin terautentikasi ini.
+
+### 4.2 Input Walk-in
+`POST /api/v1/admin/bookings/walk-in`
+
+Request:
+```json
+{
+  "service_id": "s1...",
+  "tanggal": "2026-12-23",
+  "jam_mulai": "11:00",
+  "nama_pelanggan": "Andi Pratama",
+  "no_wa": "",
+  "catatan": "Tamu langsung"
+}
+```
+- `no_wa` dan `catatan` opsional; `no_wa` kosong → NULL; jika diisi wajib valid & dinormalisasi.
+- Response `201`: objek booking admin lengkap (lihat 4.1) dengan `sumber: "walk_in"`, `no_wa` null/628xxx.
+- Error sama dengan booking online (layanan, waktu, bentrok, batas WA jika no_wa diisi).
+
+### 4.3 Ubah Status
+`PATCH /api/v1/admin/bookings/:id/status`
+
+Request: `{ "status": "sedang_dilayani" }`
+Nilai valid: `sedang_dilayani`, `selesai`, `batal` (mengikuti state machine `prd.md` §4.5).
+Response `200`: objek booking admin dengan status terbaru.
+- Transisi tidak valid → `400 INVALID_STATUS_TRANSITION`.
+- Booking tidak ada/tenant lain → `404 NOT_FOUND`.
+
+### 4.4 Manajemen Layanan
+- `GET /api/v1/admin/services` — semua layanan milik tenant (termasuk `is_active:false`), urut `created_at ASC, id ASC`.
+- `POST /api/v1/admin/services`:
+  ```json
+  { "nama_layanan": "Creambath", "harga": 75000, "durasi_menit": 45 }
+  ```
+  `is_active` opsional (default `true`). Response `201` objek layanan.
+- `PUT /api/v1/admin/services/:id` — update penuh (bukan partial):
+  ```json
+  { "nama_layanan": "Creambath", "harga": 80000, "durasi_menit": 45, "is_active": true }
+  ```
+  Response `200`.
+- `PATCH /api/v1/admin/services/:id/toggle` — balikkan `is_active`; response `200` objek layanan.
+- Tidak ada `DELETE` (layanan nonaktif tidak menghapus riwayat booking).
+- Validasi: `nama_layanan` 1–120 setelah trim; `harga` 0..100000000 integer; `durasi_menit` 5..480 kelipatan 5.
+- Error `404` untuk ID tidak ada/tenant lain; `400 VALIDATION_ERROR`.
+
+### 4.5 Pengaturan Usaha
+`GET /api/v1/admin/business` — detail pengaturan usaha milik admin.
+
+`PUT /api/v1/admin/business` — update (body penuh field yang diubah; field tidak dikenal ditolak):
+```json
+{
+  "nama_usaha": "Pangkas Rapi Studio",
+  "deskripsi": "Barbershop lokal modern & rapi tanpa antre lama.",
+  "alamat": "Jl. Buah Batu No. 128, Bandung",
+  "link_gmaps": "https://maps.google.com/?q=Pangkas+Rapi+Studio+Bandung",
+  "no_wa": "081234567890",
+  "jam_buka": "09:00",
+  "jam_tutup": "20:00",
+  "jam_istirahat_mulai": "12:00",
+  "jam_istirahat_selesai": "13:00",
+  "hari_libur_rutin": [1],
+  "tanggal_libur_khusus": ["2026-12-25"],
+  "enable_staff_selection": false
+}
+```
+Aturan:
+- `jam_buka < jam_tutup`; jam istirahat keduanya null atau memenuhi `jam_buka <= mulai < selesai <= jam_tutup`.
+- `no_wa` dinormalisasi ke `628xxx` sebelum simpan; response mengembalikan format `628xxx`.
+- `link_gmaps` boleh null; jika diisi wajib `https://` dan host allowlist (`maps.google.com`, `www.google.com`, `google.com`, `maps.app.goo.gl`, `goo.gl`).
+- `hari_libur_rutin`: integer unik 0–6; `tanggal_libur_khusus`: array unik `YYYY-MM-DD` valid.
+- `enable_staff_selection`: MVP hanya boleh `false`; `true` → `400 VALIDATION_ERROR` dengan pesan fitur belum tersedia (OD-01).
+- `slug` tidak diubah lewat endpoint ini.
+- Response `200` berisi data business admin lengkap (termasuk `slug`, holiday arrays, dll).
