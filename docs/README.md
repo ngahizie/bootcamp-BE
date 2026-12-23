@@ -53,4 +53,3 @@ Dokumen di folder `docs/` ini adalah **single source of truth untuk backend `boo
 4. **Jangan menghayal.** Jika perilaku/library/DB belum terbukti, uji langsung atau tulis "belum terverifikasi".
 5. **Keamanan bukan tahap akhir.** OWASP Top 10:2025 + NIST CSF 2.0 diterapkan sejak desain; pentest dilakukan di akhir setelah semua fitur & tes keamanan hijau.
 6. **Rahasia tidak boleh bocor.** `.env`, token, cookie, password, nomor WA penuh pelanggan tidak masuk log, commit, atau response publik.
-7. **Jangan over-engineering.** Tidak ada payment gateway, WA API berbayar, akun pelanggan, microservices, Kafka, WebSocket di MVP.
