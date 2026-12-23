@@ -24,7 +24,7 @@ Dokumen di folder `docs/` ini adalah **single source of truth untuk backend `boo
 | [api-contract.md](./api-contract.md) | Implementasi handler & integrasi FE | Kontrak REST `/api/v1`, request/response, kode error, aturan auth cookie |
 | [testing.md](./testing.md) | Menulis & menjalankan tes | Piramida tes, test matrix per fitur, concurrency test, security test, UAT |
 | [decisions.md](./decisions.md) | Sebelum mengubah keputusan desain | ADR (keputusan diterima) & open decision yang butuh konfirmasi |
-| [deployment.md](./deployment.md) | Setup lokal & rilis | PostgreSQL lokal, migrasi, seed, Makefile, Docker, checklist produksi |
+| [deployment.md](./deployment.md) | Setup lokal & rilis | PostgreSQL lokal, migrasi, seed, Makefile, Docker, hosting Vercel + Supabase, fallback Railway, checklist produksi |
 
 ## Urutan Baca untuk AI Agent / Developer Baru
 

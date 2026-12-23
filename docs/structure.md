@@ -215,7 +215,8 @@ Semua env dibaca & divalidasi di `internal/config` saat startup; aplikasi gagal 
 | Variable | Wajib | Default | Keterangan |
 |---|---|---|---|
 | `APP_ENV` | ya | `development` | `development`/`test`/`production`; `production` mematikan detail error & seed demo |
-| `APP_PORT` | tidak | `8080` | Port HTTP |
+| `PORT` | platform | — | Port dari platform hosting (Vercel/Railway); bila terisi, menang atas `APP_PORT` |
+| `APP_PORT` | tidak | `8080` | Port HTTP lokal/Docker bila `PORT` tidak terisi |
 | `APP_TIMEZONE` | tidak | `Asia/Jakarta` | Fallback timezone; lokasi IANA valid |
 | `DATABASE_URL` | ya | — | DSN PostgreSQL (`postgres://...`), app role non-superuser |
 | `TEST_DATABASE_URL` | tes | — | DSN DB tes terpisah; wajib untuk integration test |
@@ -232,7 +233,7 @@ Semua env dibaca & divalidasi di `internal/config` saat startup; aplikasi gagal 
 | `RATE_LIMIT_TICKET_PER_MIN` | tidak | `30` | Per IP untuk `GET ticket` |
 | `TRUSTED_PROXIES` | tidak | kosong | CIDR proxy tepercaya untuk `X-Forwarded-For`; kosong = pakai RemoteAddr |
 | `LOG_LEVEL` | tidak | `info` | `debug`/`info`/`warn`/`error` |
-| `DB_MAX_CONNS` | tidak | `10` | Ukuran pool pgx (wajar) |
+| `DB_MAX_CONNS` | tidak | `10` | Ukuran pool pgx; Vercel `1` (transaction pooler Supabase 6543), Railway ±`5`, lokal `10` |
 
 `.env.example` hanya berisi placeholder; `.env` masuk `.gitignore`. `godotenv` hanya dimuat di `APP_ENV!=production` atau saat dev/test bila file ada.
 

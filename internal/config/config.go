@@ -103,7 +103,12 @@ func FromLookup(lookup func(string) string) (Config, error) {
 	cfg := Config{AppEnv: appEnv}
 
 	var err error
-	if cfg.AppPort, err = intVar(get, "APP_PORT", defaultAppPort, 1, 65535); err != nil {
+	// Platform hosting (Vercel/Railway) meng-inject PORT; nilai itu menang atas APP_PORT.
+	portKey := "APP_PORT"
+	if get("PORT") != "" {
+		portKey = "PORT"
+	}
+	if cfg.AppPort, err = intVar(get, portKey, defaultAppPort, 1, 65535); err != nil {
 		return Config{}, err
 	}
 
