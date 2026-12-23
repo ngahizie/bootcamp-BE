@@ -112,30 +112,32 @@ Ringkasan langkah produksi (checklist lengkap: [`docs/deployment.md`](./docs/dep
 4. Jalankan service dengan `Restart=on-failure`, `ExecStart=/opt/bootcamp-be/api`, lalu arahkan reverse proxy HTTPS ke `127.0.0.1:8080`.
 5. Kirim `SIGTERM` saat deploy/restart; aplikasi sudah menangani graceful shutdown.
 
-### Deploy gratis untuk demo/UAT
+### Hosting: Vercel (Go) + Supabase — utama, Railway — fallback
 
-Untuk demo, lomba, atau UAT kampus, stack ini bisa dijalankan dengan layanan free tier:
+Keputusan hosting saat ini (ADR-008 di `docs/decisions.md`): backend Go di **Vercel** (preset Go, region Singapore `sin1`, lihat `vercel.json`), database PostgreSQL di **Supabase** (region Singapore `ap-southeast-1`). Jika Vercel tidak bisa dipakai, fallback-nya **Railway** memakai `Dockerfile` + `railway.json` yang sudah ada, dengan database Supabase yang sama — tidak perlu migrasi data.
 
-- **Backend (Docker)** — platform container free tier seperti Render, Koyeb, Railway, atau Fly.io. Repo ini sudah punya `Dockerfile`.
-- **PostgreSQL** — layanan database free tier seperti Neon atau Supabase, atau database bawaan platform container.
-- **Frontend** — Vercel, Netlify, atau Cloudflare Pages free tier.
+Aturan koneksi Supabase:
+
+- **Runtime di Vercel** memakai **transaction pooler** (port `6543`, `sslmode=require`) dengan `DB_MAX_CONNS=1` per instance. Kode otomatis memakai pgx `QueryExecModeExec` untuk port 6543 karena transaction pooler tidak mendukung named prepared statement.
+- **Migrasi** dijalankan terpisah lewat **session pooler / koneksi langsung** (port `5432`), tidak pernah lewat transaction pooler, dan tidak otomatis saat aplikasi start.
+- Hanya backend Go yang boleh mengakses database: jangan beri grant tabel ke role `anon`/`authenticated` Supabase, aktifkan **RLS di semua tabel publik**, dan cek Security Advisors sampai bersih.
+- Aplikasi membaca `PORT` dari platform (Vercel/Railway) dan nilai itu menang atas `APP_PORT`.
+- Di Railway, session pooler (5432) boleh dipakai untuk runtime; `DB_MAX_CONNS` sekitar 5.
 
 Batasan yang harus diantisipasi:
 
-- Backend free tier bisa **tidur/cold start** saat idle sehingga request pertama lambat.
-- Database gratis biasanya dibatasi storage dan koneksi, bahkan bisa pause/expired. Jangan pakai untuk data pelanggan asli.
-- Kecilkan `DB_MAX_CONNS` (mis. 3–5) agar tidak menghabiskan kuota koneksi database gratis.
-- Tidak ada SLA/backup sungguhan; anggap data demo bisa hilang kapan saja.
-- Migrasi tetap dijalankan manual dari mesin lokal/CLI ke database produksi sebelum container start.
-- Jika FE dan BE berbeda domain, cookie login bisa tidak terkirim. Gunakan `COOKIE_SAME_SITE=None` + `COOKIE_SECURE=true` dengan cek Origin yang benar, atau satukan domain lewat reverse proxy (lihat OD-05 di `docs/decisions.md`).
+- Runtime Go di Vercel masih **Beta** dan bersifat serverless: cocok untuk demo/UAT/MVP, bukan satu-satunya tumpuan produksi kritis. Rate limit in-memory hanya berlaku per instance.
+- Database free tier dibatasi storage/koneksi dan bisa pause. Jangan pakai untuk data pelanggan asli tanpa backup.
+- Jika FE dan BE berbeda domain, cookie login bisa tidak terkirim. Gunakan `COOKIE_SAME_SITE=None` + `COOKIE_SECURE=true` dengan cek Origin yang benar, atau satukan domain (lihat OD-05 di `docs/decisions.md`).
 - `APP_ENV=production` tetap mewajibkan `JWT_SECRET` acak, CORS HTTPS, dan `DATABASE_URL` dengan SSL.
 
-Kalau nanti dipakai UMKM beneran, pindah ke VPS murah atau paket berbayar termurah supaya layanan tidak tidur dan ada backup.
+Kalau nanti dipakai UMKM beneran (butuh proses persisten, WebSocket, atau background job), pindah ke Railway/paket berbayar — jalurnya sudah disiapkan di atas.
 
 ### Environment produksi minimum
 
 ```env
 APP_ENV=production
+# PORT di-inject platform (Vercel/Railway) dan menang atas APP_PORT
 APP_PORT=8080
 APP_TIMEZONE=Asia/Jakarta
 DATABASE_URL=postgres://app_user:password_kuat@db-host:5432/reservasi_umkm?sslmode=require
@@ -145,6 +147,7 @@ COOKIE_SECURE=true
 COOKIE_SAME_SITE=Lax
 CORS_ALLOWED_ORIGINS=https://domain-fe-kamu
 LOG_LEVEL=info
+DB_MAX_CONNS=1
 ```
 
 Catatan penting:

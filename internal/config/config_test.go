@@ -165,3 +165,21 @@ func TestFromLookup_ExplicitValues(t *testing.T) {
 		t.Error("IsTest harus true")
 	}
 }
+
+func TestFromLookup_PlatformPortOverridesAppPort(t *testing.T) {
+	env := baseEnv()
+	env["APP_PORT"] = "9090"
+	env["PORT"] = "3000"
+	cfg, err := FromLookup(testLookup(env))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if cfg.AppPort != 3000 {
+		t.Errorf("AppPort = %d, want 3000 (PORT platform menang atas APP_PORT)", cfg.AppPort)
+	}
+
+	env["PORT"] = "bukan-angka"
+	if _, err := FromLookup(testLookup(env)); err == nil || !strings.Contains(err.Error(), "PORT") {
+		t.Fatalf("err = %v, want PORT validation error", err)
+	}
+}

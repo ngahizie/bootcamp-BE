@@ -92,7 +92,31 @@ govulncheck ./...
 - Jangan bake `.env`/secret ke image; kirim lewat environment platform.
 - Pin base image ke versi/digest; jalankan container read-only bila memungkinkan.
 
-## 7. Checklist Produksi (MVP)
+## 7. Hosting: Vercel + Supabase (Utama), Railway (Fallback)
+
+Keputusan: ADR-008 di `decisions.md`. Backend Go di Vercel (preset Go, region `sin1` dari `vercel.json`), PostgreSQL di Supabase (Singapore `ap-southeast-1`).
+
+### 7.1 Supabase
+
+1. Buat project Supabase region Singapore; simpan password database di password manager, jangan di git/chat.
+2. Jalankan migrasi `migrations/000001_init_schema.up.sql` sekali lewat SQL Editor atau `migrate` dengan DSN **session pooler / koneksi langsung (port 5432)**. Jangan migrasi lewat transaction pooler.
+3. Aktifkan RLS di semua tabel publik (`businesses`, `business_weekly_holidays`, `business_special_holidays`, `users`, `services`, `bookings`) dan cabut grant dari `anon`/`authenticated` — hanya backend Go yang mengakses database.
+4. Cek Advisors → Security sampai 0 error (terutama `rls_disabled_in_public`).
+5. Ambil connection string **transaction pooler (port 6543)** untuk runtime, tambahkan `sslmode=require`.
+
+### 7.2 Vercel
+
+1. Import repo / deploy dengan preset **Go**; `vercel.json` mengunci framework `go` dan region `sin1`. Entrypoint `cmd/api/main.go` terdeteksi otomatis; `Dockerfile`/`docker-compose.yml` tidak dipakai Vercel.
+2. Set environment Production (+ Preview bila perlu): `APP_ENV=production`, `DATABASE_URL` transaction pooler 6543, `DB_MAX_CONNS=1`, `JWT_SECRET` acak ≥ 32 byte, `CORS_ALLOWED_ORIGINS` origin FE HTTPS, `COOKIE_SECURE=true`, `COOKIE_SAME_SITE` sesuai OD-05. `PORT` di-inject Vercel dan menang atas `APP_PORT`.
+3. Kode memakai pgx `QueryExecModeExec` khusus port 6543 (transaction pooler tidak mendukung named prepared statement).
+4. Verifikasi `GET /healthz` menjawab `200 {"status":"ok","database":"up",...}` dan route tidak dikenal menjawab 404 JSON aplikasi.
+5. Ingat batasnya: runtime Go Vercel masih Beta/serverless, rate limit in-memory per instance, tidak ada background job persisten.
+
+### 7.3 Fallback Railway
+
+Jika Vercel tidak bisa dipakai: buat service Railway dari repo ini — `railway.json` memakai builder Dockerfile, healthcheck `/healthz`, restart `ON_FAILURE`. Set environment yang sama; `DATABASE_URL` boleh session pooler Supabase (5432) dengan `DB_MAX_CONNS` sekitar 5, database tidak berubah. `PORT` di-inject Railway.
+
+## 8. Checklist Produksi (MVP)
 
 1. **Environment**
    - `APP_ENV=production`
@@ -103,6 +127,7 @@ govulncheck ./...
    - `TRUSTED_PROXIES` diisi CIDR reverse proxy/load balancer jika ada; jika tidak, biarkan kosong.
 2. **Database**
    - Migrasi `000001_init_schema.up.sql` sukses; ekstensi `pgcrypto` & `btree_gist` aktif.
+   - Di Supabase: RLS aktif di semua tabel publik, tanpa grant `anon`/`authenticated`, Security Advisors bersih.
    - Backup rutin & uji restore (minimal prosedur manual terdokumentasi).
    - Seed demo **tidak** dijalankan di produksi; buat akun usaha pilot dengan password kuat di luar seeder demo.
 3. **Keamanan**
@@ -116,7 +141,7 @@ govulncheck ./...
    - Graceful shutdown & HTTP server timeouts aktif.
    - Alert minimum: error 5xx, lonjakan 401/429, health check gagal.
 
-## 8. Batas MVP Deploy
+## 9. Batas MVP Deploy
 
 - Tidak perlu Kubernetes/microservices/message broker; satu binary Go + satu PostgreSQL cukup.
 - Pentest hanya pada lingkungan staging/lokal dengan data dummy dan izin tertulis; jangan menyerang produksi.

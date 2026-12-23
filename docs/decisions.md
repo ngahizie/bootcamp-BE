@@ -46,6 +46,11 @@ Catat keputusan teknis yang mengikat di sini. Jangan diam-diam menyimpang dari k
 - **Keputusan:** constraint/transaksi diuji dengan `TEST_DATABASE_URL` pada PostgreSQL nyata (bukan mock), dijalankan `go test -race -p 1 ./...`. Tes integrasi wajib jelas jika env tidak ada.
 - **Alasan:** exclusion constraint, composite FK, advisory lock, dan race hanya bisa dibuktikan di PostgreSQL.
 
+### ADR-008 — Hosting Vercel (Go) + Supabase, Fallback Railway
+- **Status:** Accepted (23 Desember 2026)
+- **Keputusan:** backend di-hosting di Vercel memakai preset Go region Singapore (`sin1`, `vercel.json`), database PostgreSQL di Supabase region Singapore (`ap-southeast-1`). Runtime memakai transaction pooler (6543, `DB_MAX_CONNS=1`, pgx `QueryExecModeExec`); migrasi lewat session pooler/koneksi langsung (5432). RLS aktif di semua tabel publik dan role `anon`/`authenticated` tidak diberi grant. Jika Vercel tidak bisa dipakai, fallback ke Railway (Dockerfile + `railway.json`, healthcheck `/healthz`) dengan database Supabase yang sama.
+- **Alasan:** free tier cukup untuk demo/UAT/MVP dan region Singapore dekat pengguna; Railway disiapkan sebagai jalan keluar karena runtime Go Vercel masih Beta/serverless (rate limit per instance, tanpa proses persisten). Aplikasi membaca `PORT` platform agar bisa jalan di keduanya tanpa perubahan kode.
+
 ## Open Decisions (Butuh Konfirmasi Pemilik Proyek)
 
 | ID | Topik | Usulan default | Status | Dampak bila salah |
