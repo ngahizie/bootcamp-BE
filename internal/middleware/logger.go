@@ -3,6 +3,7 @@ package middleware
 import (
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/ngahizie/bootcamp-be/internal/pkg/reqctx"
@@ -59,4 +60,33 @@ func RequestLogger(logger *slog.Logger) func(http.Handler) http.Handler {
 			)
 		})
 	}
+}
+
+// redactedLogKeys adalah nama atribut log yang nilainya tidak boleh pernah muncul di output.
+// Pencocokan tidak peka huruf besar/kecil dan mencakup varian nama header.
+var redactedLogKeys = map[string]bool{
+	"authorization": true,
+	"cookie":        true,
+	"set-cookie":    true,
+	"set_cookie":    true,
+	"password":      true,
+	"password_hash": true,
+	"token":         true,
+	"access_token":  true,
+	"jwt":           true,
+	"secret":        true,
+	"jwt_secret":    true,
+	"database_url":  true,
+	"dsn":           true,
+	"no_wa":         true,
+	"catatan":       true,
+}
+
+// RedactLogAttr adalah ReplaceAttr slog yang mengganti nilai atribut sensitif
+// dengan "[REDACTED]" sebelum ditulis ke output log.
+func RedactLogAttr(_ []string, attr slog.Attr) slog.Attr {
+	if redactedLogKeys[strings.ToLower(attr.Key)] {
+		return slog.String(attr.Key, "[REDACTED]")
+	}
+	return attr
 }

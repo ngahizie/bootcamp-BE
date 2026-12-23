@@ -14,6 +14,7 @@ import (
 
 	"github.com/ngahizie/bootcamp-be/internal/config"
 	"github.com/ngahizie/bootcamp-be/internal/database"
+	"github.com/ngahizie/bootcamp-be/internal/middleware"
 	"github.com/ngahizie/bootcamp-be/internal/router"
 )
 
@@ -108,5 +109,8 @@ func newLogger(level string) *slog.Logger {
 	default:
 		slogLevel = slog.LevelInfo
 	}
-	return slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slogLevel}))
+	return slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
+		Level:       slogLevel,
+		ReplaceAttr: middleware.RedactLogAttr,
+	}))
 }
