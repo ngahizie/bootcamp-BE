@@ -5,16 +5,20 @@ import (
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ngahizie/bootcamp-be/internal/config"
 	"github.com/ngahizie/bootcamp-be/internal/handler"
 	"github.com/ngahizie/bootcamp-be/internal/middleware"
 	"github.com/ngahizie/bootcamp-be/internal/pkg/reqctx"
+	"github.com/ngahizie/bootcamp-be/internal/repository"
+	"github.com/ngahizie/bootcamp-be/internal/service"
 )
 
 // Dependencies berisi komponen yang dibutuhkan router.
 type Dependencies struct {
 	DB     handler.Pinger
+	Pool   *pgxpool.Pool
 	Config config.Config
 	Logger *slog.Logger
 }
@@ -29,6 +33,29 @@ func New(deps Dependencies) http.Handler {
 
 	health := handler.NewHealthHandler(deps.DB, deps.Config.AppTimezone, deps.Logger)
 	r.Get("/healthz", health.ServeHTTP)
+
+	if deps.Pool != nil {
+		authService, err := service.NewAuthService(
+			repository.NewUserRepository(deps.Pool),
+			deps.Config.JWTSecret,
+			deps.Config.JWTExpiresHours,
+		)
+		if err != nil {
+			// Tanpa auth service aplikasi tidak boleh melayani endpoint admin;
+			// kegagalan inisialisasi adalah kesalahan konfigurasi fatal.
+			panic(err)
+		}
+		authHandler := handler.NewAuthHandler(authService, deps.Config, deps.Logger)
+		r.Route("/api/v1/auth", func(r chi.Router) {
+			r.With(middleware.LoginRateLimit(deps.Config.RateLimitLoginPerMin, deps.Config.TrustedProxies)).
+				Post("/login", authHandler.Login)
+			r.With(middleware.Auth(authService)).Get("/me", authHandler.Me)
+			r.With(
+				middleware.Auth(authService),
+				middleware.CSRFOrigin(deps.Config.CORSAllowedOrigins),
+			).Post("/logout", authHandler.Logout)
+		})
+	}
 
 	r.NotFound(func(w http.ResponseWriter, r *http.Request) {
 		handler.WriteError(w, http.StatusNotFound, "NOT_FOUND", "Resource tidak ditemukan", nil)

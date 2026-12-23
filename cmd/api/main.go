@@ -57,7 +57,7 @@ func run() error {
 
 	httpServer := &http.Server{
 		Addr:              cfg.Addr(),
-		Handler:           router.New(router.Dependencies{DB: pool, Config: cfg, Logger: logger}),
+		Handler:           router.New(router.Dependencies{DB: pool, Pool: pool, Config: cfg, Logger: logger}),
 		ReadHeaderTimeout: serverReadHeaderTimeout,
 		ReadTimeout:       serverReadTimeout,
 		WriteTimeout:      serverWriteTimeout,
