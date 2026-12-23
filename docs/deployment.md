@@ -61,7 +61,6 @@ Buat secret acak dengan `openssl rand -hex 32` atau `openssl rand -base64 32`; j
 cd bootcamp-BE
 cp .env.example .env        # sesuaikan nilai
 make migrate-up             # menjalankan migrations/ ke DATABASE_URL
-make seed                   # idempotent; menolak APP_ENV=production
 make run                    # go run ./cmd/api
 ```
 Verifikasi:
@@ -70,7 +69,7 @@ curl http://localhost:8080/healthz
 ```
 Ekspektasi: `{"status":"ok","database":"up","timezone":"Asia/Jakarta"}`.
 
-Seed admin demo (lokal saja): `owner@pangkasrapi.test` / `demo12345`. Password di-hash Argon2id saat seeding. **Jangan pakai kredensial demo di produksi.**
+`make seed` baru tersedia setelah `cmd/seed` dibuat di issue #14. Seed admin demo (lokal saja) direncanakan memakai `owner@pangkasrapi.test` / `demo12345` dengan hash Argon2id. **Jangan pakai kredensial demo di produksi.**
 
 ## 5. Menjalankan Tes
 
