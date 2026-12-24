@@ -46,6 +46,17 @@ func New(deps Dependencies) http.Handler {
 			panic(err)
 		}
 		authHandler := handler.NewAuthHandler(authService, deps.Config, deps.Logger)
+
+		businessRepository := repository.NewBusinessRepository(deps.Pool)
+		serviceRepository := repository.NewServiceRepository(deps.Pool)
+		businessService := service.NewBusinessService(businessRepository, serviceRepository)
+		serviceService := service.NewServiceService(serviceRepository)
+		publicHandler := handler.NewPublicHandler(businessService, deps.Logger)
+		adminHandler := handler.NewAdminHandler(businessService, serviceService, deps.Logger)
+
+		// Profil usaha publik: tanpa auth, hanya layanan aktif.
+		r.Get("/api/v1/businesses/{slug}", publicHandler.GetBusinessProfile)
+
 		r.Route("/api/v1/auth", func(r chi.Router) {
 			r.With(middleware.LoginRateLimit(deps.Config.RateLimitLoginPerMin, deps.Config.TrustedProxies)).
 				Post("/login", authHandler.Login)
@@ -54,6 +65,19 @@ func New(deps Dependencies) http.Handler {
 				middleware.Auth(authService),
 				middleware.CSRFOrigin(deps.Config.CORSAllowedOrigins),
 			).Post("/logout", authHandler.Logout)
+		})
+
+		// Endpoint admin: Auth wajib untuk semua method, CSRFOrigin menolak
+		// mutasi dengan Origin asing (method aman lolos di middleware).
+		r.Route("/api/v1/admin", func(r chi.Router) {
+			r.Use(middleware.Auth(authService))
+			r.Use(middleware.CSRFOrigin(deps.Config.CORSAllowedOrigins))
+			r.Get("/business", adminHandler.GetBusiness)
+			r.Put("/business", adminHandler.UpdateBusiness)
+			r.Get("/services", adminHandler.ListServices)
+			r.Post("/services", adminHandler.CreateService)
+			r.Put("/services/{id}", adminHandler.UpdateService)
+			r.Patch("/services/{id}/toggle", adminHandler.ToggleService)
 		})
 	}
 

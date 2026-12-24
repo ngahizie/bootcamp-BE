@@ -1,0 +1,195 @@
+package repository
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/ngahizie/bootcamp-be/internal/database"
+	"github.com/ngahizie/bootcamp-be/internal/domain"
+)
+
+// BusinessRepository membaca dan memperbarui profil/pengaturan usaha di PostgreSQL.
+// Semua query terparameterisasi; hari libur dibaca dari tabel ternormalisasi
+// business_weekly_holidays dan business_special_holidays (ADR-002).
+type BusinessRepository struct {
+	pool *pgxpool.Pool
+}
+
+// NewBusinessRepository membuat repository usaha dari pool database aplikasi.
+func NewBusinessRepository(pool *pgxpool.Pool) *BusinessRepository {
+	return &BusinessRepository{pool: pool}
+}
+
+const businessSelect = `
+SELECT id::text, slug, nama_usaha, deskripsi, alamat, link_gmaps, no_wa,
+       to_char(jam_buka, 'HH24:MI'), to_char(jam_tutup, 'HH24:MI'),
+       to_char(jam_istirahat_mulai, 'HH24:MI'),
+       to_char(jam_istirahat_selesai, 'HH24:MI'),
+       enable_staff_selection, timezone, created_at, updated_at
+FROM businesses
+`
+
+// GetBySlug mengambil usaha berdasarkan slug publik beserta hari liburnya.
+// Mengembalikan domain.ErrNotFound bila slug tidak terdaftar.
+func (r *BusinessRepository) GetBySlug(ctx context.Context, slug string) (domain.Business, error) {
+	return r.getOne(ctx, businessSelect+"WHERE slug = $1", slug)
+}
+
+// GetByID mengambil usaha berdasarkan ID tenant dari JWT terverifikasi.
+// Mengembalikan domain.ErrNotFound bila usaha tidak ada.
+func (r *BusinessRepository) GetByID(ctx context.Context, businessID string) (domain.Business, error) {
+	return r.getOne(ctx, businessSelect+"WHERE id = $1", businessID)
+}
+
+// UpdateSettings memperbarui pengaturan usaha dan mengganti seluruh set hari
+// libur dalam satu transaksi atomik, lalu mengembalikan data terbaru.
+// Slug dan timezone tidak diubah. Usaha yang tidak ada menghasilkan
+// domain.ErrNotFound dan tidak ada baris yang berubah. Catatan: kolom reason
+// pada libur khusus tidak ada di kontrak API, sehingga penggantian set
+// mengosongkannya.
+func (r *BusinessRepository) UpdateSettings(ctx context.Context, business domain.Business) (domain.Business, error) {
+	var updated domain.Business
+	err := database.WithinTx(ctx, r.pool, func(tx pgx.Tx) error {
+		row := tx.QueryRow(ctx, `
+			UPDATE businesses
+			SET nama_usaha = $2, deskripsi = $3, alamat = $4, link_gmaps = $5,
+			    no_wa = $6, jam_buka = $7::time, jam_tutup = $8::time,
+			    jam_istirahat_mulai = $9::time, jam_istirahat_selesai = $10::time,
+			    enable_staff_selection = $11, updated_at = NOW()
+			WHERE id = $1
+			RETURNING id::text, slug, nama_usaha, deskripsi, alamat, link_gmaps, no_wa,
+			          to_char(jam_buka, 'HH24:MI'), to_char(jam_tutup, 'HH24:MI'),
+			          to_char(jam_istirahat_mulai, 'HH24:MI'),
+			          to_char(jam_istirahat_selesai, 'HH24:MI'),
+			          enable_staff_selection, timezone, created_at, updated_at`,
+			business.ID, business.NamaUsaha, business.Deskripsi, business.Alamat,
+			business.LinkGmaps, business.NoWA, business.JamBuka, business.JamTutup,
+			business.JamIstirahatMulai, business.JamIstirahatSelesai,
+			business.EnableStaffSelection,
+		)
+		scanned, err := scanBusiness(row)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("update business: %w", err)
+		}
+		if err := replaceHolidays(ctx, tx, business); err != nil {
+			return err
+		}
+		updated = scanned
+		updated.HariLiburRutin = business.HariLiburRutin
+		updated.TanggalLiburKhusus = business.TanggalLiburKhusus
+		return nil
+	})
+	if err != nil {
+		return domain.Business{}, err
+	}
+	return updated, nil
+}
+
+func (r *BusinessRepository) getOne(ctx context.Context, query string, arg string) (domain.Business, error) {
+	business, err := scanBusiness(r.pool.QueryRow(ctx, query, arg))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.Business{}, domain.ErrNotFound
+	}
+	if err != nil {
+		return domain.Business{}, fmt.Errorf("query business: %w", err)
+	}
+	if err := r.loadHolidays(ctx, &business); err != nil {
+		return domain.Business{}, err
+	}
+	return business, nil
+}
+
+func scanBusiness(row pgx.Row) (domain.Business, error) {
+	var business domain.Business
+	err := row.Scan(
+		&business.ID, &business.Slug, &business.NamaUsaha, &business.Deskripsi,
+		&business.Alamat, &business.LinkGmaps, &business.NoWA,
+		&business.JamBuka, &business.JamTutup,
+		&business.JamIstirahatMulai, &business.JamIstirahatSelesai,
+		&business.EnableStaffSelection, &business.Timezone,
+		&business.CreatedAt, &business.UpdatedAt,
+	)
+	if err != nil {
+		return domain.Business{}, err
+	}
+	business.HariLiburRutin = []int{}
+	business.TanggalLiburKhusus = []string{}
+	return business, nil
+}
+
+// loadHolidays mengisi hari libur rutin (urut weekday) dan tanggal libur
+// khusus (urut tanggal) untuk usaha yang sudah terbaca.
+func (r *BusinessRepository) loadHolidays(ctx context.Context, business *domain.Business) error {
+	weeklyRows, err := r.pool.Query(ctx, `
+		SELECT weekday FROM business_weekly_holidays
+		WHERE business_id = $1 ORDER BY weekday ASC`, business.ID)
+	if err != nil {
+		return fmt.Errorf("query weekly holidays: %w", err)
+	}
+	defer weeklyRows.Close()
+	for weeklyRows.Next() {
+		var weekday int
+		if err := weeklyRows.Scan(&weekday); err != nil {
+			return fmt.Errorf("scan weekly holiday: %w", err)
+		}
+		business.HariLiburRutin = append(business.HariLiburRutin, weekday)
+	}
+	if err := weeklyRows.Err(); err != nil {
+		return fmt.Errorf("iterate weekly holidays: %w", err)
+	}
+
+	specialRows, err := r.pool.Query(ctx, `
+		SELECT holiday_date::text FROM business_special_holidays
+		WHERE business_id = $1 ORDER BY holiday_date ASC`, business.ID)
+	if err != nil {
+		return fmt.Errorf("query special holidays: %w", err)
+	}
+	defer specialRows.Close()
+	for specialRows.Next() {
+		var holidayDate string
+		if err := specialRows.Scan(&holidayDate); err != nil {
+			return fmt.Errorf("scan special holiday: %w", err)
+		}
+		business.TanggalLiburKhusus = append(business.TanggalLiburKhusus, holidayDate)
+	}
+	if err := specialRows.Err(); err != nil {
+		return fmt.Errorf("iterate special holidays: %w", err)
+	}
+	return nil
+}
+
+// replaceHolidays menghapus set hari libur lama lalu menyisipkan set baru.
+// Wajib dipanggil di dalam transaksi yang sama dengan update businesses agar
+// penggantian bersifat atomik dan tidak menyisakan baris yang dihapus.
+func replaceHolidays(ctx context.Context, tx pgx.Tx, business domain.Business) error {
+	if _, err := tx.Exec(ctx,
+		`DELETE FROM business_weekly_holidays WHERE business_id = $1`, business.ID); err != nil {
+		return fmt.Errorf("delete weekly holidays: %w", err)
+	}
+	if _, err := tx.Exec(ctx,
+		`DELETE FROM business_special_holidays WHERE business_id = $1`, business.ID); err != nil {
+		return fmt.Errorf("delete special holidays: %w", err)
+	}
+	for _, weekday := range business.HariLiburRutin {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO business_weekly_holidays (business_id, weekday) VALUES ($1, $2)`,
+			business.ID, weekday); err != nil {
+			return fmt.Errorf("insert weekly holiday: %w", err)
+		}
+	}
+	for _, holidayDate := range business.TanggalLiburKhusus {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO business_special_holidays (business_id, holiday_date) VALUES ($1, $2::date)`,
+			business.ID, holidayDate); err != nil {
+			return fmt.Errorf("insert special holiday: %w", err)
+		}
+	}
+	return nil
+}
