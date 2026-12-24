@@ -100,7 +100,7 @@ func (r *BusinessRepository) getOne(ctx context.Context, query string, arg strin
 	if err != nil {
 		return domain.Business{}, fmt.Errorf("query business: %w", err)
 	}
-	if err := r.loadHolidays(ctx, &business); err != nil {
+	if err := loadHolidays(ctx, r.pool, &business); err != nil {
 		return domain.Business{}, err
 	}
 	return business, nil
@@ -126,8 +126,8 @@ func scanBusiness(row pgx.Row) (domain.Business, error) {
 
 // loadHolidays mengisi hari libur rutin (urut weekday) dan tanggal libur
 // khusus (urut tanggal) untuk usaha yang sudah terbaca.
-func (r *BusinessRepository) loadHolidays(ctx context.Context, business *domain.Business) error {
-	weeklyRows, err := r.pool.Query(ctx, `
+func loadHolidays(ctx context.Context, querier database.Querier, business *domain.Business) error {
+	weeklyRows, err := querier.Query(ctx, `
 		SELECT weekday FROM business_weekly_holidays
 		WHERE business_id = $1 ORDER BY weekday ASC`, business.ID)
 	if err != nil {
@@ -145,7 +145,7 @@ func (r *BusinessRepository) loadHolidays(ctx context.Context, business *domain.
 		return fmt.Errorf("iterate weekly holidays: %w", err)
 	}
 
-	specialRows, err := r.pool.Query(ctx, `
+	specialRows, err := querier.Query(ctx, `
 		SELECT holiday_date::text FROM business_special_holidays
 		WHERE business_id = $1 ORDER BY holiday_date ASC`, business.ID)
 	if err != nil {

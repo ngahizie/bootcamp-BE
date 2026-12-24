@@ -33,6 +33,15 @@ func writeServiceError(w http.ResponseWriter, r *http.Request, logger *slog.Logg
 		WriteError(w, http.StatusNotFound, "NOT_FOUND", "Resource tidak ditemukan", nil)
 	case errors.Is(err, domain.ErrServiceInactive):
 		WriteError(w, http.StatusBadRequest, "SERVICE_INACTIVE", "Layanan tidak aktif", nil)
+	case errors.Is(err, domain.ErrSlotConflict):
+		WriteError(w, http.StatusConflict, "SLOT_ALREADY_BOOKED",
+			"Maaf, slot jam ini baru saja terisi. Silakan pilih jam lain", nil)
+	case errors.Is(err, domain.ErrBookingLimit):
+		WriteError(w, http.StatusTooManyRequests, "RATE_LIMITED",
+			"Batas booking aktif untuk nomor WhatsApp ini sudah tercapai", nil)
+	case errors.Is(err, domain.ErrInvalidStatusTransition):
+		WriteError(w, http.StatusBadRequest, "INVALID_STATUS_TRANSITION",
+			"Perubahan status tidak diizinkan dari status saat ini", nil)
 	case errors.Is(err, domain.ErrOutsideOperationalHours):
 		WriteError(w, http.StatusBadRequest, "OUTSIDE_OPERATIONAL_HOURS",
 			"Tanggal atau jam berada di luar jam operasional", nil)

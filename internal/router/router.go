@@ -63,6 +63,15 @@ func New(deps Dependencies) http.Handler {
 			deps.Config.BookingBufferMinutes,
 		)
 		slotHandler := handler.NewSlotHandler(slotService, deps.Logger)
+		bookingService := service.NewBookingService(
+			repository.NewBookingRepository(deps.Pool),
+			businessRepository,
+			timeutil.SystemClock{},
+			deps.Config.SlotGranularityMinutes,
+			deps.Config.BookingBufferMinutes,
+			nil,
+		)
+		adminBookingHandler := handler.NewAdminBookingHandler(bookingService, deps.Logger)
 
 		// Profil usaha publik: tanpa auth, hanya layanan aktif.
 		r.Get("/api/v1/businesses/{slug}", publicHandler.GetBusinessProfile)
@@ -90,6 +99,9 @@ func New(deps Dependencies) http.Handler {
 			r.Post("/services", adminHandler.CreateService)
 			r.Put("/services/{id}", adminHandler.UpdateService)
 			r.Patch("/services/{id}/toggle", adminHandler.ToggleService)
+			r.Get("/bookings", adminBookingHandler.ListQueue)
+			r.Post("/bookings/walk-in", adminBookingHandler.CreateWalkIn)
+			r.Patch("/bookings/{id}/status", adminBookingHandler.UpdateStatus)
 		})
 	}
 

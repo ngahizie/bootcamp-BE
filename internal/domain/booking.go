@@ -1,6 +1,9 @@
 package domain
 
-import "fmt"
+import (
+	"fmt"
+	"time"
+)
 
 // BookingStatus adalah status booking sesuai kontrak API dan kolom
 // bookings.status. Nilai string-nya Bahasa Indonesia karena itulah yang
@@ -20,6 +23,64 @@ const (
 // dan batal membuka kembali slotnya.
 func (s BookingStatus) LocksSlot() bool {
 	return s == BookingStatusPending || s == BookingStatusInService
+}
+
+// ValidBookingTransition melaporkan apakah perubahan status dari -> to
+// diizinkan state machine prd.md §4.5. Status terminal (selesai, batal)
+// tidak dapat diubah lagi, termasuk ke status yang sama.
+func ValidBookingTransition(from, to BookingStatus) bool {
+	switch from {
+	case BookingStatusPending:
+		return to == BookingStatusInService || to == BookingStatusCancelled
+	case BookingStatusInService:
+		return to == BookingStatusCompleted || to == BookingStatusCancelled
+	default:
+		return false
+	}
+}
+
+// BookingSource adalah sumber booking sesuai kolom bookings.sumber.
+type BookingSource string
+
+// Sumber booking yang dikenal sistem.
+const (
+	BookingSourceOnline BookingSource = "online"
+	BookingSourceWalkIn BookingSource = "walk_in"
+)
+
+// Booking adalah satu pemesanan layanan pada satu usaha. Tanggal dan jam
+// adalah string kalender/jam dinding zona waktu usaha sesuai kontrak API;
+// jam_selesai selalu hasil hitung server dari durasi layanan. NoWA nil
+// hanya untuk walk-in tanpa nomor; Catatan nil berarti tidak ada catatan.
+// Service adalah data layanan saat ini (nama/harga mengikuti layanan,
+// lihat OD-02), bukan snapshot saat booking dibuat.
+type Booking struct {
+	ID            string
+	BusinessID    string
+	ServiceID     string
+	KodeBooking   string
+	NamaPelanggan string
+	NoWA          *string
+	Catatan       *string
+	Tanggal       string
+	JamMulai      string
+	JamSelesai    string
+	Status        BookingStatus
+	Sumber        BookingSource
+	Service       Service
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+}
+
+// BookingSummary adalah hitungan booking satu usaha pada satu tanggal per
+// status, untuk dashboard antrean admin (api-contract.md §4.1). Summary
+// selalu menghitung seluruh booking tanggal itu, tidak terfilter status.
+type BookingSummary struct {
+	Total          int
+	Menunggu       int
+	SedangDilayani int
+	Selesai        int
+	Batal          int
 }
 
 // Slot adalah satu kandidat jam booking dalam format "HH:MM" jam dinding

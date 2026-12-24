@@ -17,6 +17,21 @@ var ErrServiceInactive = errors.New("service inactive")
 // ini. Handler memetakannya menjadi 400 OUTSIDE_OPERATIONAL_HOURS.
 var ErrOutsideOperationalHours = errors.New("outside operational hours")
 
+// ErrSlotConflict dikembalikan saat slot beririsan dengan booking aktif
+// lain, termasuk dari exclusion constraint database (23P01). Handler
+// memetakannya menjadi 409 SLOT_ALREADY_BOOKED.
+var ErrSlotConflict = errors.New("slot already booked")
+
+// ErrBookingLimit dikembalikan saat nomor WA yang sama sudah memiliki 3
+// booking aktif pada usaha dan tanggal yang sama (anti-hoarding).
+// Handler memetakannya menjadi 429 RATE_LIMITED.
+var ErrBookingLimit = errors.New("booking limit reached")
+
+// ErrInvalidStatusTransition dikembalikan saat perubahan status booking
+// melanggar state machine prd.md §4.5. Handler memetakannya menjadi
+// 400 INVALID_STATUS_TRANSITION.
+var ErrInvalidStatusTransition = errors.New("invalid status transition")
+
 // ErrInvalidCredentials dikembalikan untuk email tidak dikenal maupun password salah.
 // Pesan ke client wajib generik agar tidak membocorkan keberadaan akun.
 var ErrInvalidCredentials = errors.New("invalid credentials")
