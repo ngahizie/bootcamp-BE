@@ -6,6 +6,17 @@ import "errors"
 // Keduanya sengaja tidak dibedakan untuk mencegah enumerasi lintas tenant.
 var ErrNotFound = errors.New("not found")
 
+// ErrServiceInactive dikembalikan saat layanan ada dan milik usaha yang
+// dirujuk, tetapi is_active=false. Handler memetakannya menjadi
+// 400 SERVICE_INACTIVE sesuai kontrak API.
+var ErrServiceInactive = errors.New("service inactive")
+
+// ErrOutsideOperationalHours dikembalikan saat tanggal/jam booking berada
+// di hari libur, tanggal lampau, di luar jam operasional, memotong jam
+// istirahat, tidak sejajar granularitas slot, atau melanggar buffer hari
+// ini. Handler memetakannya menjadi 400 OUTSIDE_OPERATIONAL_HOURS.
+var ErrOutsideOperationalHours = errors.New("outside operational hours")
+
 // ErrInvalidCredentials dikembalikan untuk email tidak dikenal maupun password salah.
 // Pesan ke client wajib generik agar tidak membocorkan keberadaan akun.
 var ErrInvalidCredentials = errors.New("invalid credentials")
