@@ -93,14 +93,18 @@ type publicServiceResponse struct {
 func toPublicServiceResponses(services []domain.Service) []publicServiceResponse {
 	responses := make([]publicServiceResponse, 0, len(services))
 	for _, service := range services {
-		responses = append(responses, publicServiceResponse{
-			ID:          service.ID,
-			NamaLayanan: service.NamaLayanan,
-			Harga:       service.Harga,
-			DurasiMenit: service.DurasiMenit,
-		})
+		responses = append(responses, toPublicServiceResponse(service))
 	}
 	return responses
+}
+
+func toPublicServiceResponse(service domain.Service) publicServiceResponse {
+	return publicServiceResponse{
+		ID:          service.ID,
+		NamaLayanan: service.NamaLayanan,
+		Harga:       service.Harga,
+		DurasiMenit: service.DurasiMenit,
+	}
 }
 
 // adminServiceResponse adalah layanan pada endpoint admin (§4.4), termasuk

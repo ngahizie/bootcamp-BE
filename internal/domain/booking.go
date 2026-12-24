@@ -1,6 +1,9 @@
 package domain
 
-import "fmt"
+import (
+	"fmt"
+	"time"
+)
 
 // BookingStatus adalah status booking sesuai kontrak API dan kolom
 // bookings.status. Nilai string-nya Bahasa Indonesia karena itulah yang
@@ -46,4 +49,47 @@ type BookedInterval struct {
 // agar pemanggil yang memvalidasi rentang, bukan fungsi format ini.
 func FormatMinutes(minutes int) string {
 	return fmt.Sprintf("%02d:%02d", minutes/60, minutes%60)
+}
+
+// Sumber booking sesuai kolom bookings.sumber (database.md §3.6).
+const (
+	BookingSourceOnline = "online"
+	BookingSourceWalkIn = "walk_in"
+)
+
+// MaxActiveBookingsPerWADaily adalah batas anti-hoarding: satu nomor WA
+// maksimal 3 booking aktif pada usaha & tanggal yang sama (prd.md §4.2).
+const MaxActiveBookingsPerWADaily = 3
+
+// Booking adalah satu baris tabel bookings yang sudah tersimpan.
+// Tanggal berformat "YYYY-MM-DD" dan jam berformat "HH:MM" waktu lokal usaha.
+type Booking struct {
+	ID            string
+	BusinessID    string
+	ServiceID     string
+	KodeBooking   string
+	NamaPelanggan string
+	NoWA          *string
+	Catatan       *string
+	Tanggal       string
+	JamMulai      string
+	JamSelesai    string
+	Status        BookingStatus
+	Sumber        string
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+}
+
+// BookingCreate adalah data booking siap simpan. Jam dinyatakan dalam menit
+// sejak 00:00 agar repository tidak perlu parsing ulang; jam_selesai selalu
+// dihitung server dari durasi layanan.
+type BookingCreate struct {
+	BusinessID    string
+	ServiceID     string
+	Tanggal       string
+	StartMinutes  int
+	EndMinutes    int
+	NamaPelanggan string
+	NoWA          string
+	Catatan       *string
 }
