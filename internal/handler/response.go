@@ -1,9 +1,13 @@
 package handler
 
 import (
+	"errors"
+	"log/slog"
 	"net/http"
 
+	"github.com/ngahizie/bootcamp-be/internal/domain"
 	"github.com/ngahizie/bootcamp-be/internal/pkg/apiresponse"
+	"github.com/ngahizie/bootcamp-be/internal/pkg/reqctx"
 )
 
 // WriteSuccess menulis response sukses dengan envelope standar API.
@@ -16,4 +20,32 @@ func WriteSuccess(w http.ResponseWriter, status int, data, meta any) {
 // Pesan error tidak boleh memuat detail internal (SQL, stack, path file, DSN).
 func WriteError(w http.ResponseWriter, status int, code, message string, details map[string]any) {
 	apiresponse.WriteError(w, status, code, message, details)
+}
+
+// writeServiceError memetakan error domain/service ke envelope standar:
+// ErrNotFound menjadi 404 seragam (termasuk resource tenant lain),
+// ValidationError menjadi 400 dengan detail per field yang aman, dan error
+// lain menjadi 500 generik dengan request_id (detail hanya di log server).
+func writeServiceError(w http.ResponseWriter, r *http.Request, logger *slog.Logger, err error) {
+	var validationErr *domain.ValidationError
+	switch {
+	case errors.Is(err, domain.ErrNotFound):
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "Resource tidak ditemukan", nil)
+	case errors.As(err, &validationErr):
+		details := make(map[string]any, len(validationErr.Details))
+		for field, message := range validationErr.Details {
+			details[field] = message
+		}
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "Data yang dikirim tidak valid", details)
+	default:
+		logger.ErrorContext(r.Context(), "request failed",
+			slog.String("request_id", reqctx.RequestID(r.Context())),
+			slog.String("method", r.Method),
+			slog.String("path", r.URL.Path),
+			slog.String("error", err.Error()),
+		)
+		WriteError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Terjadi kesalahan pada server", map[string]any{
+			"request_id": reqctx.RequestID(r.Context()),
+		})
+	}
 }
