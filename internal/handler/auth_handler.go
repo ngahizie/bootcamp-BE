@@ -75,7 +75,7 @@ func toBusinessResponse(business domain.BusinessSummary) businessResponse {
 // Login memvalidasi kredensial, memasang cookie admin_session HttpOnly, dan
 // mengembalikan data user tanpa token apa pun di body (ADR-003).
 func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
+	NoStore(w)
 	var req loginRequest
 	if err := decodeJSON(w, r, &req); err != nil {
 		writeDecodeError(w, err)
@@ -112,7 +112,7 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 
 // Me mengembalikan user + ringkasan business dari identitas JWT terverifikasi middleware Auth.
 func (h *AuthHandler) Me(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
+	NoStore(w)
 	identity, ok := reqctx.IdentityFromContext(r.Context())
 	if !ok {
 		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "Sesi tidak valid atau sudah berakhir", nil)
@@ -139,7 +139,7 @@ func (h *AuthHandler) Me(w http.ResponseWriter, r *http.Request) {
 // Logout meng-expire cookie sesi. JWT stateless lama tetap valid sampai exp
 // bila dicuri; revocation adalah OD-04 dan tidak diklaim di sini.
 func (h *AuthHandler) Logout(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
+	NoStore(w)
 	cookie := h.sessionCookie("", -1)
 	cookie.Expires = time.Unix(0, 0)
 	http.SetCookie(w, cookie)
