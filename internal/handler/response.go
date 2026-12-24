@@ -36,6 +36,12 @@ func writeServiceError(w http.ResponseWriter, r *http.Request, logger *slog.Logg
 	case errors.Is(err, domain.ErrOutsideOperationalHours):
 		WriteError(w, http.StatusBadRequest, "OUTSIDE_OPERATIONAL_HOURS",
 			"Tanggal atau jam berada di luar jam operasional", nil)
+	case errors.Is(err, domain.ErrSlotConflict):
+		WriteError(w, http.StatusConflict, "SLOT_ALREADY_BOOKED",
+			"Slot sudah dibooking, silakan pilih slot lain", nil)
+	case errors.Is(err, domain.ErrBookingLimit):
+		WriteError(w, http.StatusTooManyRequests, "RATE_LIMITED",
+			"Batas booking aktif untuk nomor WhatsApp ini tercapai", nil)
 	case errors.As(err, &validationErr):
 		details := make(map[string]any, len(validationErr.Details))
 		for field, message := range validationErr.Details {

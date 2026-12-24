@@ -50,6 +50,7 @@ func New(deps Dependencies) http.Handler {
 
 		businessRepository := repository.NewBusinessRepository(deps.Pool)
 		serviceRepository := repository.NewServiceRepository(deps.Pool)
+		bookingRepository := repository.NewBookingRepository(deps.Pool)
 		businessService := service.NewBusinessService(businessRepository, serviceRepository)
 		serviceService := service.NewServiceService(serviceRepository)
 		publicHandler := handler.NewPublicHandler(businessService, deps.Logger)
@@ -57,17 +58,28 @@ func New(deps Dependencies) http.Handler {
 		slotService := service.NewSlotService(
 			businessRepository,
 			serviceRepository,
-			repository.NewBookingRepository(deps.Pool),
+			bookingRepository,
 			timeutil.SystemClock{},
 			deps.Config.SlotGranularityMinutes,
 			deps.Config.BookingBufferMinutes,
 		)
 		slotHandler := handler.NewSlotHandler(slotService, deps.Logger)
+		bookingService := service.NewBookingService(
+			businessRepository,
+			serviceRepository,
+			bookingRepository,
+			timeutil.SystemClock{},
+			deps.Config.SlotGranularityMinutes,
+			deps.Config.BookingBufferMinutes,
+		)
+		bookingHandler := handler.NewBookingHandler(bookingService, deps.Logger)
 
 		// Profil usaha publik: tanpa auth, hanya layanan aktif.
 		r.Get("/api/v1/businesses/{slug}", publicHandler.GetBusinessProfile)
 		// Daftar slot kosong publik (rate limit menyusul issue 0013).
 		r.Get("/api/v1/businesses/{slug}/slots", slotHandler.ListSlots)
+		// Booking online publik atomik (anti double-booking & anti-hoarding).
+		r.Post("/api/v1/bookings", bookingHandler.CreateBooking)
 
 		r.Route("/api/v1/auth", func(r chi.Router) {
 			r.With(middleware.LoginRateLimit(deps.Config.RateLimitLoginPerMin, deps.Config.TrustedProxies)).
