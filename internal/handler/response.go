@@ -37,6 +37,10 @@ func writeServiceError(w http.ResponseWriter, r *http.Request, logger *slog.Logg
 		WriteError(w, http.StatusConflict, "SLOT_ALREADY_BOOKED",
 			"Maaf, slot jam ini baru saja terisi. Silakan pilih jam lain", nil)
 	case errors.Is(err, domain.ErrBookingLimit):
+		// Kontrak §1: 429 wajib menyertakan Retry-After (detik). Batas
+		// booking per WA per tanggal hanya longgar bila ada booking yang
+		// batal/selesai atau tanggal berganti, jadi nilai konservatif 1 jam.
+		w.Header().Set("Retry-After", "3600")
 		WriteError(w, http.StatusTooManyRequests, "RATE_LIMITED",
 			"Batas booking aktif untuk nomor WhatsApp ini sudah tercapai", nil)
 	case errors.Is(err, domain.ErrInvalidStatusTransition):

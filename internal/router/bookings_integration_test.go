@@ -281,4 +281,46 @@ func TestAdminBookingsEndpoints_EndToEnd(t *testing.T) {
 	if success != 1 || conflicts != goroutines-1 {
 		t.Errorf("konkurensi slot sama: sukses=%d konflik=%d, want 1/%d", success, conflicts, goroutines-1)
 	}
+
+	// Konkurensi update status: dua transisi menunggu -> sedang_dilayani
+	// bersamaan pada booking yang sama; row lock memastikan tepat satu
+	// menang dan yang lain ditolak transisi invalid (scope #11).
+	raceBooking, err := bookingService.CreateWalkInBooking(ctx, businessA, service.CreateBookingInput{
+		ServiceID:     str(activeServiceA),
+		Tanggal:       str(date),
+		JamMulai:      str("18:00"),
+		NamaPelanggan: str("Tamu Balapan Status"),
+	})
+	if err != nil {
+		t.Fatalf("buat booking balapan status: %v", err)
+	}
+	statusResults := make(chan error, 2)
+	startStatus := make(chan struct{})
+	var statusWG sync.WaitGroup
+	for i := 0; i < 2; i++ {
+		statusWG.Add(1)
+		go func() {
+			defer statusWG.Done()
+			<-startStatus
+			_, err := bookingService.UpdateBookingStatus(ctx, businessA, raceBooking.ID, "sedang_dilayani")
+			statusResults <- err
+		}()
+	}
+	close(startStatus)
+	statusWG.Wait()
+	close(statusResults)
+	statusSuccess, statusRejected := 0, 0
+	for err := range statusResults {
+		switch {
+		case err == nil:
+			statusSuccess++
+		case errors.Is(err, domain.ErrInvalidStatusTransition):
+			statusRejected++
+		default:
+			t.Errorf("error konkurensi status tidak terduga: %v", err)
+		}
+	}
+	if statusSuccess != 1 || statusRejected != 1 {
+		t.Errorf("konkurensi update status: sukses=%d ditolak=%d, want 1/1", statusSuccess, statusRejected)
+	}
 }

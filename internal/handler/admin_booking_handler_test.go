@@ -166,6 +166,9 @@ func TestAdminBookingHandler_ErrorMapping(t *testing.T) {
 			if rec.Code != tc.status || !strings.Contains(rec.Body.String(), tc.code) {
 				t.Errorf("status %d body %s, want %d %s", rec.Code, rec.Body.String(), tc.status, tc.code)
 			}
+			if tc.status == http.StatusTooManyRequests && rec.Header().Get("Retry-After") == "" {
+				t.Error("429 wajib menyertakan header Retry-After (kontrak §1)")
+			}
 		})
 	}
 }
