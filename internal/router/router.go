@@ -11,6 +11,7 @@ import (
 	"github.com/ngahizie/bootcamp-be/internal/handler"
 	"github.com/ngahizie/bootcamp-be/internal/middleware"
 	"github.com/ngahizie/bootcamp-be/internal/pkg/reqctx"
+	"github.com/ngahizie/bootcamp-be/internal/pkg/timeutil"
 	"github.com/ngahizie/bootcamp-be/internal/repository"
 	"github.com/ngahizie/bootcamp-be/internal/service"
 )
@@ -53,9 +54,20 @@ func New(deps Dependencies) http.Handler {
 		serviceService := service.NewServiceService(serviceRepository)
 		publicHandler := handler.NewPublicHandler(businessService, deps.Logger)
 		adminHandler := handler.NewAdminHandler(businessService, serviceService, deps.Logger)
+		slotService := service.NewSlotService(
+			businessRepository,
+			serviceRepository,
+			repository.NewBookingRepository(deps.Pool),
+			timeutil.SystemClock{},
+			deps.Config.SlotGranularityMinutes,
+			deps.Config.BookingBufferMinutes,
+		)
+		slotHandler := handler.NewSlotHandler(slotService, deps.Logger)
 
 		// Profil usaha publik: tanpa auth, hanya layanan aktif.
 		r.Get("/api/v1/businesses/{slug}", publicHandler.GetBusinessProfile)
+		// Daftar slot kosong publik (rate limit menyusul issue 0013).
+		r.Get("/api/v1/businesses/{slug}/slots", slotHandler.ListSlots)
 
 		r.Route("/api/v1/auth", func(r chi.Router) {
 			r.With(middleware.LoginRateLimit(deps.Config.RateLimitLoginPerMin, deps.Config.TrustedProxies)).

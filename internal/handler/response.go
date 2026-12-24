@@ -31,6 +31,11 @@ func writeServiceError(w http.ResponseWriter, r *http.Request, logger *slog.Logg
 	switch {
 	case errors.Is(err, domain.ErrNotFound):
 		WriteError(w, http.StatusNotFound, "NOT_FOUND", "Resource tidak ditemukan", nil)
+	case errors.Is(err, domain.ErrServiceInactive):
+		WriteError(w, http.StatusBadRequest, "SERVICE_INACTIVE", "Layanan tidak aktif", nil)
+	case errors.Is(err, domain.ErrOutsideOperationalHours):
+		WriteError(w, http.StatusBadRequest, "OUTSIDE_OPERATIONAL_HOURS",
+			"Tanggal atau jam berada di luar jam operasional", nil)
 	case errors.As(err, &validationErr):
 		details := make(map[string]any, len(validationErr.Details))
 		for field, message := range validationErr.Details {
