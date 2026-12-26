@@ -36,9 +36,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          # Patch Go terbaru di seri 1.25: go.mod memin 1.25.0 yang stdlib-nya
-          # sudah kena govulncheck, jadi CI tidak memakai versi persis go.mod.
-          go-version: "1.25"
+          # govulncheck menandai stdlib Go 1.25.x, jadi CI memakai Go 1.26
+          # terbaru.
+          go-version: "1.26"
           cache: true
       - name: gofmt
         run: |
