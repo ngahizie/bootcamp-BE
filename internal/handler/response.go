@@ -22,6 +22,11 @@ func WriteError(w http.ResponseWriter, status int, code, message string, details
 	apiresponse.WriteError(w, status, code, message, details)
 }
 
+// NoStore menandai response berisi data sensitif agar tidak disimpan cache mana pun.
+func NoStore(w http.ResponseWriter) {
+	w.Header().Set("Cache-Control", "no-store")
+}
+
 // writeServiceError memetakan error domain/service ke envelope standar:
 // ErrNotFound menjadi 404 seragam (termasuk resource tenant lain),
 // ValidationError menjadi 400 dengan detail per field yang aman, dan error
@@ -29,6 +34,8 @@ func WriteError(w http.ResponseWriter, status int, code, message string, details
 func writeServiceError(w http.ResponseWriter, r *http.Request, logger *slog.Logger, err error) {
 	var validationErr *domain.ValidationError
 	switch {
+	case errors.Is(err, domain.ErrInvalidCredentials):
+		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "Email atau password salah", nil)
 	case errors.Is(err, domain.ErrNotFound):
 		WriteError(w, http.StatusNotFound, "NOT_FOUND", "Resource tidak ditemukan", nil)
 	case errors.Is(err, domain.ErrServiceInactive):
