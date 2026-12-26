@@ -44,6 +44,13 @@ func NewAdminHandler(business AdminBusinessService, services AdminServiceService
 // Mengembalikan ok=false dan menulis 401 bila middleware Auth belum berjalan
 // (fail-closed, pertahanan berlapis di luar router).
 func (h *AdminHandler) identity(w http.ResponseWriter, r *http.Request) (reqctx.Identity, bool) {
+	return adminIdentity(w, r)
+}
+
+// adminIdentity mengambil identitas admin terverifikasi dari context dan
+// menandai response no-store. Mengembalikan ok=false dan menulis 401 bila
+// middleware Auth belum berjalan (fail-closed).
+func adminIdentity(w http.ResponseWriter, r *http.Request) (reqctx.Identity, bool) {
 	w.Header().Set("Cache-Control", "no-store")
 	identity, ok := reqctx.IdentityFromContext(r.Context())
 	if !ok {
