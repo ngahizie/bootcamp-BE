@@ -1,0 +1,10 @@
+title = "bootcamp-BE gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Placeholder contoh di dokumentasi, bukan secret asli"
+regexes = [
+  "ganti-dengan-[a-z0-9-]+",
+]
