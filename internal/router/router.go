@@ -25,10 +25,12 @@ type Dependencies struct {
 }
 
 // New merakit seluruh route dan urutan middleware aplikasi.
-// Urutan middleware: RequestID -> RequestLogger -> Recovery -> route.
+// Urutan middleware: RequestID -> SecurityHeaders -> CORS -> RequestLogger -> Recovery -> route.
 func New(deps Dependencies) http.Handler {
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
+	r.Use(middleware.SecurityHeaders(deps.Config.IsProduction()))
+	r.Use(middleware.CORS(deps.Config.CORSAllowedOrigins))
 	r.Use(middleware.RequestLogger(deps.Logger))
 	r.Use(middleware.Recovery(deps.Logger))
 
