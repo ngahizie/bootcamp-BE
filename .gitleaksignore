@@ -1,0 +1,4 @@
+# Secret uji di commit lama, bukan kredensial asli
+d4a279624053581e3ab2d89bb1bddc2c6265288a:internal/service/auth_service_test.go:generic-api-key:19
+1be992e121f499320545e148f693fe6116bcced4:internal/service/auth_service_test.go:generic-api-key:19
+31954b061ff9810667840c75b71deac64797d07d:internal/config/config_test.go:generic-api-key:8
