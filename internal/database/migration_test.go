@@ -254,7 +254,7 @@ func TestMigration001_DownRemovesTables(t *testing.T) {
 
 	for _, table := range []string{"bookings", "business_special_holidays", "business_weekly_holidays", "services", "users", "businesses"} {
 		var exists *string
-		if err := tx.QueryRow(context.Background(), `SELECT to_regclass($1)::text`, table).Scan(&exists); err != nil {
+		if err := tx.QueryRow(context.Background(), `SELECT to_regclass(current_schema() || '.' || $1)::text`, table).Scan(&exists); err != nil {
 			t.Fatalf("check table %s: %v", table, err)
 		}
 		if exists != nil {

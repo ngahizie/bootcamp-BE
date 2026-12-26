@@ -141,3 +141,21 @@ Checklist UAT dari `../Docs/testing.md` tetap berlaku untuk FE+BE; backend wajib
 - Jangan mengubah production code hanya agar tes lulus tanpa alasan benar.
 - Setiap bugfix wajib menambah tes reproduksi yang gagal sebelum fix (jika memungkinkan) dan lulus sesudahnya.
 - Laporkan hasil tes apa adanya (termasuk skip/kegagalan).
+
+## 9. CI (GitHub Actions)
+
+Workflow `.github/workflows/ci.yml` berjalan pada push ke `main` dan setiap PR:
+
+- Job **Go**: `gofmt -l .` (gagal bila ada output), `go mod verify`, `go vet ./...`,
+  migrasi `migrations/*.up.sql` ke service PostgreSQL 16, lalu
+  `go test -race -p 1 -count=1 ./...` dengan `TEST_DATABASE_URL` menunjuk database
+  tes CI (tes integrasi benar-benar jalan, bukan skip), `go build ./cmd/api`,
+  dan `govulncheck ./...` (versi tool dipin).
+- Job **Secret scan**: gitleaks atas seluruh riwayat commit.
+- Job **Dependency review** (PR saja): gagal bila PR menambah dependency dengan
+  kerentanan severity high ke atas.
+
+Kredensial database di workflow adalah kredensial service CI sekali pakai,
+bukan secret production; jangan pernah menaruh secret asli di workflow.
+Menjalankan padanan lokalnya: perintah wajib di §1 dengan `TEST_DATABASE_URL`
+menunjuk database tes lokal yang sudah dimigrasikan.

@@ -36,8 +36,8 @@ Variabel wajib lihat `structure.md` §7. Contoh lokal:
 APP_ENV=development
 APP_PORT=8080
 APP_TIMEZONE=Asia/Jakarta
-DATABASE_URL=postgres://postgres:postgres@localhost:5432/reservasi_umkm?sslmode=disable
-TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/reservasi_umkm_test?sslmode=disable
+DATABASE_URL=postgres://postgres:ganti-dengan-password@localhost:5432/reservasi_umkm?sslmode=disable
+TEST_DATABASE_URL=postgres://postgres:ganti-dengan-password@localhost:5432/reservasi_umkm_test?sslmode=disable
 JWT_SECRET=<minimal-32-byte-acak-untuk-lokal>
 JWT_EXPIRES_HOURS=24
 COOKIE_SECURE=false
@@ -76,7 +76,7 @@ Ekspektasi: `{"status":"ok","database":"up","timezone":"Asia/Jakarta"}`.
 ```sh
 gofmt -l .
 go vet ./...
-TEST_DATABASE_URL='postgres://postgres:postgres@localhost:5432/reservasi_umkm_test?sslmode=disable' \
+TEST_DATABASE_URL='postgres://postgres:ganti-dengan-password@localhost:5432/reservasi_umkm_test?sslmode=disable' \
   go test -race -p 1 ./...
 go build ./cmd/api
 govulncheck ./...

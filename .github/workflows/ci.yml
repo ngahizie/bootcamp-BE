@@ -1,0 +1,82 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    name: Go (fmt, vet, test, build, govulncheck)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: reservasi_umkm_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci -d reservasi_umkm_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://ci:ci-only-password@localhost:5432/reservasi_umkm_test?sslmode=disable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          # govulncheck menandai stdlib Go 1.25.x, jadi CI memakai Go 1.26
+          # terbaru.
+          go-version: "1.26"
+          cache: true
+      - name: gofmt
+        run: |
+          out="$(gofmt -l .)"
+          if [ -n "$out" ]; then
+            echo "File belum terformat gofmt:"
+            echo "$out"
+            exit 1
+          fi
+      - name: go mod verify
+        run: go mod verify
+      - name: go vet
+        run: go vet ./...
+      - name: Migrasi database tes
+        run: |
+          for f in migrations/*.up.sql; do
+            echo "apply $f"
+            PGPASSWORD=ci-only-password psql -h localhost -U ci -d reservasi_umkm_test -v ON_ERROR_STOP=1 -f "$f"
+          done
+      - name: go test (race, integration PostgreSQL)
+        run: go test -race -p 1 -count=1 ./...
+      - name: go build
+        run: go build ./cmd/api
+      - name: govulncheck
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
+          govulncheck ./...
+
+  secret-scan:
+    name: Secret scan (gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # gitleaks-action mewajibkan lisensi untuk repo organisasi; CLI
+      # gitleaks sendiri gratis, jadi jalankan image resminya terpin.
+      - name: gitleaks
+        run: >-
+          docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.24.3
+          detect --source /repo --redact --exit-code 1

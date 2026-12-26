@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-const testSecret = "0123456789abcdef0123456789abcdef" // 32 byte, bukan placeholder
+const testSecret = "ganti-dengan-secret-uji-minimal-32-karakter" // 32 byte, bukan placeholder
 
 func baseEnv() map[string]string {
 	return map[string]string{
