@@ -66,8 +66,9 @@ func New(deps Dependencies) http.Handler {
 
 		// Profil usaha publik: tanpa auth, hanya layanan aktif.
 		r.Get("/api/v1/businesses/{slug}", publicHandler.GetBusinessProfile)
-		// Daftar slot kosong publik (rate limit menyusul issue 0013).
-		r.Get("/api/v1/businesses/{slug}/slots", slotHandler.ListSlots)
+		// Daftar slot kosong publik, rate limit per IP (issue #13).
+		r.With(middleware.RateLimit(deps.Config.RateLimitSlotsPerMin, deps.Config.TrustedProxies)).
+			Get("/api/v1/businesses/{slug}/slots", slotHandler.ListSlots)
 
 		r.Route("/api/v1/auth", func(r chi.Router) {
 			r.With(middleware.LoginRateLimit(deps.Config.RateLimitLoginPerMin, deps.Config.TrustedProxies)).
