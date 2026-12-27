@@ -11,9 +11,8 @@ import (
 const (
 	maxServiceNameLength = 120
 	maxServicePrice      = 100_000_000
-	minServiceDuration   = 5
+	minServiceDuration   = 1
 	maxServiceDuration   = 480
-	serviceDurationStep  = 5
 	uuidCanonicalLength  = 36
 )
 
@@ -88,7 +87,8 @@ func (s *ServiceService) ToggleService(ctx context.Context, businessID, serviceI
 }
 
 // validateServiceInput memeriksa nama 1..120 setelah trim, harga integer
-// 0..100.000.000, durasi 5..480 kelipatan 5, dan kewajiban is_active.
+// 0..100.000.000, durasi fleksibel 1..480 menit (issue #34), dan
+// kewajiban is_active.
 // Tipe JSON yang salah (desimal/string) sudah ditolak saat decode handler.
 func validateServiceInput(businessID string, input ServiceInput, requireActive bool) (domain.Service, map[string]string) {
 	details := map[string]string{}
@@ -111,9 +111,8 @@ func validateServiceInput(businessID string, input ServiceInput, requireActive b
 	}
 	if input.DurasiMenit == nil {
 		details["durasi_menit"] = "wajib diisi"
-	} else if *input.DurasiMenit < minServiceDuration || *input.DurasiMenit > maxServiceDuration ||
-		*input.DurasiMenit%serviceDurationStep != 0 {
-		details["durasi_menit"] = "durasi harus 5 sampai 480 menit kelipatan 5"
+	} else if *input.DurasiMenit < minServiceDuration || *input.DurasiMenit > maxServiceDuration {
+		details["durasi_menit"] = "durasi harus 1 sampai 480 menit"
 	} else {
 		service.DurasiMenit = *input.DurasiMenit
 	}
