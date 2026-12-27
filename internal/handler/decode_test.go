@@ -56,3 +56,15 @@ func TestDecodeJSON_BodyTooLarge(t *testing.T) {
 		t.Errorf("status = %d, want 413", rec.Code)
 	}
 }
+
+// Pentest #15 (issue #60): NUL literal maupun escape JSON ditolak.
+func TestDecodeJSON_RejectsNUL(t *testing.T) {
+	for _, body := range []string{
+		"{\"email\":\"a@b.test\\u0000\"}",
+		"{\"email\":\"a@b.test\x00\"}",
+	} {
+		if _, err := decodeRequest(body, "application/json"); err == nil {
+			t.Errorf("body mengandung NUL harus ditolak: %q", body)
+		}
+	}
+}

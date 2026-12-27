@@ -114,6 +114,9 @@ type createPublicBookingResponse struct {
 // 1 MB; field tak dikenal (termasuk jam_selesai) ditolak 400
 // VALIDATION_ERROR.
 func (h *PublicBookingHandler) CreateBooking(w http.ResponseWriter, r *http.Request) {
+	// Response memuat nama, WA masked, dan kode booking: jangan di-cache
+	// (pentest #15, issue #65).
+	NoStore(w)
 	var request createPublicBookingRequest
 	if err := decodeJSON(w, r, &request); err != nil {
 		writeDecodeError(w, err)

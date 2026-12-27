@@ -165,6 +165,11 @@ func FromLookup(lookup func(string) string) (Config, error) {
 	if cfg.CookieSameSite == "None" && !cfg.CookieSecure {
 		return Config{}, errors.New("COOKIE_SAME_SITE=None requires COOKIE_SECURE=true")
 	}
+	// Production tidak boleh menurunkan cookie sesi ke HTTP lewat env
+	// yang salah arah (pentest #15, issue #61).
+	if appEnv == EnvProduction && !cfg.CookieSecure {
+		return Config{}, errors.New("COOKIE_SECURE must be true in production")
+	}
 
 	rawOrigins := get("CORS_ALLOWED_ORIGINS")
 	if rawOrigins == "" {

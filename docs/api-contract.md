@@ -172,6 +172,7 @@ Ketentuan:
 - Field tak dikenal ditolak (`400 VALIDATION_ERROR`); body maks 1 MB.
 - `no_wa` dinormalisasi; `catatan` kosong/absen → `null`.
 - Validasi berurutan sesuai `prd.md` §4.2 (layanan → format → waktu → bentrok → batas WA).
+- `tanggal` booking online maksimal 90 hari dari hari ini menurut zona waktu usaha; lewat itu `400 VALIDATION_ERROR` field `tanggal` (pentest #15, issue #59).
 
 Response `201`:
 ```json
@@ -289,6 +290,7 @@ Ketentuan:
 - Hasil kosong dikirim `businesses: []` dengan `total: 0`, `meta.total: 0`, `meta.total_pages: 0`.
 - **Rate limit (issue #38):** per IP `RATE_LIMIT_DIRECTORY_PER_MIN` (default `60`/menit, `middleware.RateLimit` pola issue #13); melebihi batas → `429 RATE_LIMITED` + header `Retry-After` (detik), tanpa data direktori.
 - Error: `400 VALIDATION_ERROR` dengan detail per field untuk `q`/`category`/`sort`/`lat`/`lng`/`page`/`limit` invalid (termasuk `lat` tanpa `lng`, `lat`/`lng`/`page`/`limit` ganda, `sort=nearest` tanpa koordinat, `page < 1`, `limit < 1` atau `> 100`, atau nilai di luar rentang).
+- Query direktori dibatasi maks 500 baris sebagai pengaman (pentest #15, issue #64); paginasi memotong dari hasil terbatas itu.
 
 ## 3. Auth Admin
 
