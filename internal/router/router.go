@@ -54,8 +54,10 @@ func New(deps Dependencies) http.Handler {
 		if client := service.NewGoogleOAuthClient(deps.Config.GoogleClientID, deps.Config.GoogleClientSecret); client != nil {
 			googleExchanger = client
 		}
+		customerRepository := repository.NewCustomerRepository(deps.Pool)
 		customerService, err := service.NewCustomerService(
-			repository.NewCustomerRepository(deps.Pool),
+			customerRepository,
+			customerRepository,
 			deps.Config.JWTSecret,
 			deps.Config.JWTExpiresHours,
 			googleExchanger,
@@ -123,6 +125,7 @@ func New(deps Dependencies) http.Handler {
 			r.With(middleware.RateLimit(deps.Config.RateLimitLoginPerMin, deps.Config.TrustedProxies)).
 				Post("/google", customerHandler.GoogleLogin)
 			r.With(middleware.CustomerAuth(customerService)).Get("/me", customerHandler.Me)
+			r.With(middleware.CustomerAuth(customerService)).Get("/bookings", customerHandler.ListBookings)
 			r.With(
 				middleware.CustomerAuth(customerService),
 				middleware.CSRFOrigin(deps.Config.CORSAllowedOrigins),

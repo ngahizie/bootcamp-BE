@@ -52,7 +52,7 @@ func TestCustomerRepository_Integration(t *testing.T) {
 		}
 	}
 
-	svc, err := service.NewCustomerService(repository.NewCustomerRepository(pool),
+	svc, err := service.NewCustomerService(repository.NewCustomerRepository(pool), repository.NewCustomerRepository(pool),
 		"ganti-dengan-secret-uji-minimal-32-karakter", 24, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -78,6 +78,51 @@ func TestCustomerRepository_Integration(t *testing.T) {
 		service.UpdateProfileInput{Kota: &kota})
 	if err != nil || updated.Kota != "Bandung" {
 		t.Fatalf("update: %v %+v", err, updated)
+	}
+	// Riwayat booking (issue #28): hanya milik pelanggan sesi, urut terbaru,
+	// booking pelanggan lain dan tanpa customer_id tidak ikut.
+	var bizID, svcID string
+	if err := pool.QueryRow(ctx, `INSERT INTO businesses
+		(slug, nama_usaha, alamat, no_wa, jam_buka, jam_tutup)
+		VALUES ('barber-a', 'Barber A', 'Jl. A', '6281234567890', '09:00', '20:00')
+		RETURNING id::text`).Scan(&bizID); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `INSERT INTO services
+		(business_id, nama_layanan, harga, durasi_menit)
+		VALUES ($1, 'Potong', 20000, 30) RETURNING id::text`, bizID).Scan(&svcID); err != nil {
+		t.Fatal(err)
+	}
+	other, err := svc.Register(ctx, service.RegisterInput{
+		Nama: "Budi", Email: "budi@example.com", Password: "password-kuat",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	insert := func(code, tanggal, jam string, customerID *string) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, `INSERT INTO bookings
+			(business_id, service_id, kode_booking, nama_pelanggan, no_wa,
+			 tanggal, jam_mulai, jam_selesai, status, sumber, customer_id)
+			VALUES ($1, $2, $3, 'Sari', '6281234567890', $4, $5,
+			        ($5::time + interval '30 minutes'), 'menunggu', 'online', $6)`,
+			bizID, svcID, code, tanggal, jam, customerID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insert("INV-OLD001", "2026-12-20", "10:00", &registered.Customer.ID)
+	insert("INV-NEW001", "2026-12-28", "10:00", &registered.Customer.ID)
+	insert("INV-OTH001", "2026-12-29", "10:00", &other.Customer.ID)
+	insert("INV-NON001", "2026-12-30", "10:00", nil)
+	history, err := svc.ListBookings(ctx,
+		service.CustomerIdentity{CustomerID: registered.Customer.ID}, 20, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(history) != 2 || history[0].KodeBooking != "INV-NEW001" ||
+		history[1].KodeBooking != "INV-OLD001" ||
+		history[0].NamaUsaha != "Barber A" || history[0].NamaLayanan != "Potong" {
+		t.Fatalf("history = %+v", history)
 	}
 	// bookings.customer_id ada dan nullable.
 	var customerID *string

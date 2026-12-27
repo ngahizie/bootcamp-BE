@@ -392,6 +392,14 @@ sebagai token admin, begitu pula sebaliknya. Token tidak pernah ada di body.
   `needs_profile_completion` menjadi `false` bila telepon+kota terisi.
   Konflik email/telepon → `409 CONFLICT`.
 - `POST /api/v1/public/customers/logout` — meng-expire cookie.
+- `GET /api/v1/public/customers/bookings?limit=&offset=` — riwayat reservasi
+  pelanggan login (issue #28), terurut `waktu_mulai` terbaru. `limit`
+  default 20 maks 100, `offset` default 0. Response
+  `{bookings: [{id, kode_booking, nama_usaha, nama_layanan, status, tanggal,
+  jam_mulai, jam_selesai, waktu_mulai}], limit, offset}`. Hanya booking
+  dengan `customer_id` = pelanggan sesi; booking lama tanpa `customer_id`
+  tidak ditampilkan dan tidak dicocokkan lewat nomor telepon (tanpa
+  verifikasi itu risiko IDOR/PII). Tanpa sesi/token admin → `401`.
 
 Register/login/google di-rate-limit per IP seperti login admin; PATCH/logout
 wajib Origin allowlist (CSRF). Objek `customer`:

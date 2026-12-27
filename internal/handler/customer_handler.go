@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/ngahizie/bootcamp-be/internal/config"
@@ -20,6 +21,7 @@ type CustomerService interface {
 	GoogleLogin(ctx context.Context, code, redirectURI string) (service.CustomerLoginResult, error)
 	Me(ctx context.Context, identity service.CustomerIdentity) (domain.Customer, error)
 	UpdateProfile(ctx context.Context, identity service.CustomerIdentity, in service.UpdateProfileInput) (domain.Customer, error)
+	ListBookings(ctx context.Context, identity service.CustomerIdentity, limit, offset int) ([]domain.CustomerBooking, error)
 }
 
 // CustomerHandler melayani register/login/Google/me/logout pelanggan.
@@ -205,6 +207,66 @@ func (h *CustomerHandler) UpdateMe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	WriteSuccess(w, http.StatusOK, map[string]any{"customer": toCustomerResponse(customer)}, nil)
+}
+
+type customerBookingResponse struct {
+	ID          string `json:"id"`
+	KodeBooking string `json:"kode_booking"`
+	NamaUsaha   string `json:"nama_usaha"`
+	NamaLayanan string `json:"nama_layanan"`
+	Status      string `json:"status"`
+	Tanggal     string `json:"tanggal"`
+	JamMulai    string `json:"jam_mulai"`
+	JamSelesai  string `json:"jam_selesai"`
+	WaktuMulai  string `json:"waktu_mulai"`
+}
+
+// ListBookings mengembalikan riwayat reservasi pelanggan login (issue #28).
+// Identitas hanya dari cookie sesi; parameter customer_id dari client
+// tidak pernah dibaca.
+func (h *CustomerHandler) ListBookings(w http.ResponseWriter, r *http.Request) {
+	NoStore(w)
+	identity, ok := customerIdentity(w, r)
+	if !ok {
+		return
+	}
+	limit, offset := service.DefaultCustomerBookingsLimit, 0
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 1 {
+			WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "Parameter limit tidak valid", nil)
+			return
+		}
+		limit = parsed
+	}
+	if raw := r.URL.Query().Get("offset"); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 0 {
+			WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "Parameter offset tidak valid", nil)
+			return
+		}
+		offset = parsed
+	}
+	if limit > service.MaxCustomerBookingsLimit {
+		limit = service.MaxCustomerBookingsLimit
+	}
+	bookings, err := h.customers.ListBookings(r.Context(), identity, limit, offset)
+	if err != nil {
+		writeServiceError(w, r, h.logger, err)
+		return
+	}
+	items := make([]customerBookingResponse, 0, len(bookings))
+	for _, b := range bookings {
+		items = append(items, customerBookingResponse{
+			ID: b.ID, KodeBooking: b.KodeBooking, NamaUsaha: b.NamaUsaha,
+			NamaLayanan: b.NamaLayanan, Status: string(b.Status),
+			Tanggal: b.Tanggal, JamMulai: b.JamMulai, JamSelesai: b.JamSelesai,
+			WaktuMulai: b.Tanggal + "T" + b.JamMulai + ":00",
+		})
+	}
+	WriteSuccess(w, http.StatusOK, map[string]any{
+		"bookings": items, "limit": limit, "offset": offset,
+	}, nil)
 }
 
 // Logout meng-expire cookie sesi pelanggan.

@@ -103,3 +103,43 @@ func (r *CustomerRepository) UpdateProfile(ctx context.Context, c domain.Custome
 	}
 	return updated, nil
 }
+
+// ListBookingsByCustomerID mengambil riwayat booking satu pelanggan,
+// ter-scope customer_id dari sesi terverifikasi (tidak pernah dari input
+// client). Booking lama tanpa customer_id tidak ikut; pencocokan nomor
+// telepon tanpa verifikasi sengaja tidak dilakukan (risiko IDOR/PII).
+// Urut waktu mulai terbaru, lalu created_at terbaru.
+func (r *CustomerRepository) ListBookingsByCustomerID(
+	ctx context.Context, customerID string, limit, offset int,
+) ([]domain.CustomerBooking, error) {
+	rows, err := r.pool.Query(ctx, `
+		SELECT b.id::text, b.kode_booking, biz.nama_usaha, s.nama_layanan,
+		       b.status, b.tanggal::text,
+		       to_char(b.jam_mulai, 'HH24:MI'), to_char(b.jam_selesai, 'HH24:MI'),
+		       b.created_at
+		FROM bookings b
+		JOIN businesses biz ON biz.id = b.business_id
+		JOIN services s ON s.id = b.service_id AND s.business_id = b.business_id
+		WHERE b.customer_id = $1
+		ORDER BY b.tanggal DESC, b.jam_mulai DESC, b.created_at DESC
+		LIMIT $2 OFFSET $3`, customerID, limit, offset)
+	if err != nil {
+		return nil, fmt.Errorf("list customer bookings: %w", err)
+	}
+	defer rows.Close()
+	bookings := []domain.CustomerBooking{}
+	for rows.Next() {
+		var b domain.CustomerBooking
+		var status string
+		if err := rows.Scan(&b.ID, &b.KodeBooking, &b.NamaUsaha, &b.NamaLayanan,
+			&status, &b.Tanggal, &b.JamMulai, &b.JamSelesai, &b.CreatedAt); err != nil {
+			return nil, fmt.Errorf("scan customer booking: %w", err)
+		}
+		b.Status = domain.BookingStatus(status)
+		bookings = append(bookings, b)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list customer bookings: %w", err)
+	}
+	return bookings, nil
+}
