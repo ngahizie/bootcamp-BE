@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-const testSecret = "0123456789abcdef" + "0123456789abcdef" // 32 byte, bukan placeholder
+var testSecret = strings.Repeat("ab", 16) // 32 byte, bukan placeholder
 
 func baseEnv() map[string]string {
 	return map[string]string{
