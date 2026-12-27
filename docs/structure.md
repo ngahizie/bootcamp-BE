@@ -231,6 +231,7 @@ Semua env dibaca & divalidasi di `internal/config` saat startup; aplikasi gagal 
 | `RATE_LIMIT_LOGIN_PER_MIN` | tidak | `5` | Per IP untuk `POST /auth/login` |
 | `RATE_LIMIT_SLOTS_PER_MIN` | tidak | `60` | Per IP untuk `GET slots` |
 | `RATE_LIMIT_TICKET_PER_MIN` | tidak | `30` | Per IP untuk `GET ticket` |
+| `RATE_LIMIT_DIRECTORY_PER_MIN` | tidak | `60` | Per IP untuk `GET /api/v1/public/businesses` (direktori UMKM) |
 | `TRUSTED_PROXIES` | tidak | kosong | CIDR proxy tepercaya untuk `X-Forwarded-For`; kosong = pakai RemoteAddr |
 | `LOG_LEVEL` | tidak | `info` | `debug`/`info`/`warn`/`error` |
 | `DB_MAX_CONNS` | tidak | `10` | Ukuran pool pgx; Vercel `1` (transaction pooler Supabase 6543), Railway ±`5`, lokal `10` |

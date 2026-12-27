@@ -4,6 +4,7 @@ import (
 	"context"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -14,6 +15,15 @@ import (
 const (
 	DirectorySortRating  = "rating"
 	DirectorySortNearest = "nearest"
+)
+
+// Batas paginasi direktori publik (issue #38): page default 1, limit default
+// 20 dan maksimal 100. Di luar rentang ditolak 400 VALIDATION_ERROR, bukan
+// di-clamp, agar klien tidak diam-diam mendapat data yang salah.
+const (
+	DirectoryDefaultPage  = 1
+	DirectoryDefaultLimit = 20
+	DirectoryMaxLimit     = 100
 )
 
 const (
@@ -29,12 +39,16 @@ type DirectoryStore interface {
 
 // DirectoryQuery adalah parameter GET /api/v1/public/businesses yang sudah
 // di-parse handler. Lat/Lng nil berarti koordinat pengguna tidak dikirim.
+// Page dan Limit adalah nilai mentah query (string): kosong berarti default
+// (1 dan 20), selain itu wajib bilangan bulat dalam rentang.
 type DirectoryQuery struct {
 	Query    string
 	Category string
 	Sort     string
 	Lat      *float64
 	Lng      *float64
+	Page     string
+	Limit    string
 }
 
 // DirectoryItem adalah satu UMKM direktori beserta jarak dari pengguna
@@ -44,9 +58,15 @@ type DirectoryItem struct {
 	DistanceKM *float64
 }
 
-// DirectoryResult adalah daftar UMKM direktori yang sudah terfilter & terurut.
+// DirectoryResult adalah satu halaman UMKM direktori yang sudah terfilter,
+// terurut, dan dipotong sesuai page/limit. Total adalah jumlah seluruh baris
+// yang cocok sebelum dipotong; TotalPages = ceil(Total/Limit) (0 bila kosong).
 type DirectoryResult struct {
 	Businesses []DirectoryItem
+	Total      int
+	Page       int
+	Limit      int
+	TotalPages int
 }
 
 // DirectoryService melayani direktori UMKM publik: validasi parameter,
@@ -67,12 +87,17 @@ func NewDirectoryService(businesses DirectoryStore) *DirectoryService {
 //   - category opsional (maks 50 karakter, case-insensitive);
 //   - sort opsional: "rating" (default) atau "nearest";
 //   - lat & lng opsional tetapi harus dikirim bersamaan dan berada pada
-//     rentang valid (-90..90, -180..180); sort=nearest mewajibkan keduanya.
+//     rentang valid (-90..90, -180..180); sort=nearest mewajibkan keduanya;
+//   - page opsional bilangan bulat >= 1 (default 1);
+//   - limit opsional bilangan bulat 1..100 (default 20).
 //
 // Pelanggaran parameter menghasilkan *domain.ValidationError (400). Urutan:
 //   - rating: rating DESC, nama_usaha ASC, id ASC;
 //   - nearest: jarak ASC (usaha tanpa koordinat di belakang), lalu rating
 //     DESC, nama_usaha ASC, id ASC.
+//
+// Paginasi diterapkan setelah pengurutan; page di luar jangkauan hasil
+// menghasilkan Businesses kosong (bukan error) dengan meta tetap terisi.
 func (s *DirectoryService) ListDirectory(ctx context.Context, query DirectoryQuery) (DirectoryResult, error) {
 	details := map[string]string{}
 
@@ -90,6 +115,14 @@ func (s *DirectoryService) ListDirectory(ctx context.Context, query DirectoryQue
 	}
 	if sortBy != DirectorySortRating && sortBy != DirectorySortNearest {
 		details["sort"] = "sort harus rating atau nearest"
+	}
+	page, okPage := parseDirectoryPage(query.Page)
+	if !okPage {
+		details["page"] = "page harus bilangan bulat >= 1"
+	}
+	limit, okLimit := parseDirectoryLimit(query.Limit)
+	if !okLimit {
+		details["limit"] = "limit harus bilangan bulat 1-100"
 	}
 
 	if (query.Lat == nil) != (query.Lng == nil) {
@@ -132,7 +165,61 @@ func (s *DirectoryService) ListDirectory(ctx context.Context, query DirectoryQue
 	sort.SliceStable(items, func(i, j int) bool {
 		return directoryItemLess(sortBy, items[i], items[j])
 	})
-	return DirectoryResult{Businesses: items}, nil
+
+	total := len(items)
+	totalPages := 0
+	if total > 0 {
+		totalPages = (total + limit - 1) / limit
+	}
+	// Hitung offset aman: bila page melewati halaman terakhir (atau angka
+	// sangat besar), hasil kosong tanpa overflow perkalian.
+	from := total
+	if page-1 <= total/limit {
+		from = (page - 1) * limit
+	}
+	to := from + limit
+	if to > total {
+		to = total
+	}
+	pageItems := make([]DirectoryItem, 0, to-from)
+	if from < to {
+		pageItems = append(pageItems, items[from:to]...)
+	}
+	return DirectoryResult{
+		Businesses: pageItems,
+		Total:      total,
+		Page:       page,
+		Limit:      limit,
+		TotalPages: totalPages,
+	}, nil
+}
+
+// parseDirectoryPage mem-parse query page: kosong = default 1, selain itu
+// wajib bilangan bulat >= 1. ok=false berarti parameter invalid.
+func parseDirectoryPage(raw string) (int, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return DirectoryDefaultPage, true
+	}
+	value, err := strconv.Atoi(trimmed)
+	if err != nil || value < 1 {
+		return 0, false
+	}
+	return value, true
+}
+
+// parseDirectoryLimit mem-parse query limit: kosong = default 20, selain itu
+// wajib bilangan bulat 1..100. ok=false berarti parameter invalid.
+func parseDirectoryLimit(raw string) (int, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return DirectoryDefaultLimit, true
+	}
+	value, err := strconv.Atoi(trimmed)
+	if err != nil || value < 1 || value > DirectoryMaxLimit {
+		return 0, false
+	}
+	return value, true
 }
 
 // directoryItemLess membandingkan dua item direktori sesuai aturan urutan.

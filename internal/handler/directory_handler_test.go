@@ -39,15 +39,18 @@ func TestDirectoryHandler_List(t *testing.T) {
 	lat := -6.885
 	lng := 107.613
 	distance := 0.0
-	svc := &fakeDirectoryService{result: service.DirectoryResult{Businesses: []service.DirectoryItem{{
-		Business: domain.DirectoryBusiness{
-			ID: "b1", Slug: "warung-sate", NamaUsaha: "Warung Sate Dago",
-			Deskripsi: "Sate ayam khas", Alamat: "Jl. Dago No. 10",
-			Area: &area, Category: &category, Rating: 4.8, StartingPrice: &price,
-			ImageURL: &image, Lat: &lat, Lng: &lng,
-		},
-		DistanceKM: &distance,
-	}}}}
+	svc := &fakeDirectoryService{result: service.DirectoryResult{
+		Businesses: []service.DirectoryItem{{
+			Business: domain.DirectoryBusiness{
+				ID: "b1", Slug: "warung-sate", NamaUsaha: "Warung Sate Dago",
+				Deskripsi: "Sate ayam khas", Alamat: "Jl. Dago No. 10",
+				Area: &area, Category: &category, Rating: 4.8, StartingPrice: &price,
+				ImageURL: &image, Lat: &lat, Lng: &lng,
+			},
+			DistanceKM: &distance,
+		}},
+		Total: 1, Page: 1, Limit: 20, TotalPages: 1,
+	}}
 	handler := NewDirectoryHandler(svc, slog.New(slog.NewJSONHandler(io.Discard, nil)))
 
 	rec := httptest.NewRecorder()
@@ -61,6 +64,7 @@ func TestDirectoryHandler_List(t *testing.T) {
 		`"area":"Dago"`, `"category":"restaurant-cafe"`, `"rating":4.8`,
 		`"starting_price":15000`, `"image_url":"https://img.example/sate.jpg"`,
 		`"lat":-6.885`, `"lng":107.613`, `"distance_km":0`,
+		`"meta":{"page":1,"limit":20,"total":1,"total_pages":1}`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("body tidak memuat %s: %s", want, body)
@@ -86,12 +90,22 @@ func TestDirectoryHandler_List(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), `"distance_km":1.23`) {
 		t.Errorf("distance_km harus dibulatkan 2 desimal: %s", rec.Body.String())
 	}
+
+	// page/limit mentah diteruskan ke service untuk divalidasi & dipakai.
+	rec = httptest.NewRecorder()
+	handler.List(rec, directoryRequest("page=2&limit=5"))
+	if rec.Code != http.StatusOK || svc.got.Page != "2" || svc.got.Limit != "5" {
+		t.Errorf("page/limit diteruskan = %q/%q status %d", svc.got.Page, svc.got.Limit, rec.Code)
+	}
 }
 
 func TestDirectoryHandler_EmptyResultAndNulls(t *testing.T) {
-	svc := &fakeDirectoryService{result: service.DirectoryResult{Businesses: []service.DirectoryItem{{
-		Business: domain.DirectoryBusiness{ID: "b1", Slug: "usaha-a", NamaUsaha: "Usaha A", Rating: 0},
-	}}}}
+	svc := &fakeDirectoryService{result: service.DirectoryResult{
+		Businesses: []service.DirectoryItem{{
+			Business: domain.DirectoryBusiness{ID: "b1", Slug: "usaha-a", NamaUsaha: "Usaha A", Rating: 0},
+		}},
+		Total: 1, Page: 1, Limit: 20, TotalPages: 1,
+	}}
 	handler := NewDirectoryHandler(svc, slog.New(slog.NewJSONHandler(io.Discard, nil)))
 
 	rec := httptest.NewRecorder()
@@ -109,13 +123,17 @@ func TestDirectoryHandler_EmptyResultAndNulls(t *testing.T) {
 		}
 	}
 
-	// Hasil kosong harus array [] dengan total 0, bukan null.
-	svc.result = service.DirectoryResult{Businesses: nil}
+	// Hasil kosong harus array [] dengan total 0 & meta tetap terisi, bukan null.
+	svc.result = service.DirectoryResult{Businesses: nil, Total: 0, Page: 3, Limit: 10, TotalPages: 0}
 	rec = httptest.NewRecorder()
-	handler.List(rec, directoryRequest(""))
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"businesses":[]`) ||
-		!strings.Contains(rec.Body.String(), `"total":0`) {
-		t.Errorf("hasil kosong status %d body %s", rec.Code, rec.Body.String())
+	handler.List(rec, directoryRequest("page=3&limit=10"))
+	body = rec.Body.String()
+	if rec.Code != http.StatusOK || !strings.Contains(body, `"businesses":[]`) ||
+		!strings.Contains(body, `"total":0`) {
+		t.Errorf("hasil kosong status %d body %s", rec.Code, body)
+	}
+	if !strings.Contains(body, `"meta":{"page":3,"limit":10,"total":0,"total_pages":0}`) {
+		t.Errorf("meta hasil kosong salah: %s", body)
 	}
 }
 
@@ -132,6 +150,8 @@ func TestDirectoryHandler_ValidationAndErrors(t *testing.T) {
 		{name: "lat NaN", rawQuery: "lat=NaN&lng=107.6", wantField: "lat"},
 		{name: "lat ganda", rawQuery: "lat=-6.9&lat=-6.8&lng=107.6", wantField: "lat"},
 		{name: "q ganda", rawQuery: "q=a&q=b", wantField: "q"},
+		{name: "page ganda", rawQuery: "page=1&page=2", wantField: "page"},
+		{name: "limit ganda", rawQuery: "limit=5&limit=6", wantField: "limit"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
