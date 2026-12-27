@@ -73,6 +73,9 @@ func (r *ServiceRepository) GetByIDAndBusiness(ctx context.Context, serviceID, b
 // Create menyisipkan layanan baru untuk businessID pada struct service dan
 // mengembalikan baris tersimpan beserta ID dan timestamp dari database.
 func (r *ServiceRepository) Create(ctx context.Context, service domain.Service) (domain.Service, error) {
+	if service.TotalTables == 0 {
+		service.TotalTables = 1
+	}
 	created, err := scanService(r.pool.QueryRow(ctx, `
 		INSERT INTO services (business_id, nama_layanan, harga, durasi_menit, is_active,
 		                      total_tables, max_guests)
@@ -90,6 +93,9 @@ func (r *ServiceRepository) Create(ctx context.Context, service domain.Service) 
 // Update mengganti seluruh field layanan yang wajib milik businessID-nya.
 // Layanan tenant lain tidak berubah dan menghasilkan domain.ErrNotFound.
 func (r *ServiceRepository) Update(ctx context.Context, service domain.Service) (domain.Service, error) {
+	if service.TotalTables == 0 {
+		service.TotalTables = 1
+	}
 	updated, err := scanService(r.pool.QueryRow(ctx, `
 		UPDATE services
 		SET nama_layanan = $3, harga = $4, durasi_menit = $5, is_active = $6,

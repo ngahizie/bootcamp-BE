@@ -576,8 +576,8 @@ func (r *BookingRepository) UpdateStatus(
 		booking, err := scanBooking(tx.QueryRow(ctx, `
 			WITH updated AS (
 				UPDATE bookings
-				SET status = $3,
-				    cancel_reason = CASE WHEN $3 = 'batal'
+				SET status = $3::varchar,
+				    cancel_reason = CASE WHEN $3::varchar = 'batal'
 				                         THEN 'owner_cancel' ELSE cancel_reason END,
 				    updated_at = NOW()
 				WHERE id = $1 AND business_id = $2

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"sort"
 	"testing"
 	"time"
 
@@ -39,10 +41,14 @@ func TestCustomerRepository_Integration(t *testing.T) {
 		t.Fatalf("create schema: %v", err)
 	}
 	defer func() { _, _ = pool.Exec(context.Background(), "DROP SCHEMA "+schema+" CASCADE") }()
-	for _, file := range []string{
-		"../../migrations/000001_init_schema.up.sql",
-		"../../migrations/000004_customers.up.sql",
-	} {
+	// Seluruh migrasi: riwayat booking membaca expires_at/cancel_reason
+	// dari migrasi 000009 (issue #43).
+	migrationFiles, err := filepath.Glob("../../migrations/*.up.sql")
+	if err != nil || len(migrationFiles) == 0 {
+		t.Fatalf("glob migrations: %v", err)
+	}
+	sort.Strings(migrationFiles)
+	for _, file := range migrationFiles {
 		migration, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatalf("read migration: %v", err)

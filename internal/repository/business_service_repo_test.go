@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"sort"
 	"testing"
 	"time"
 
@@ -38,12 +40,21 @@ func setupBusinessServiceSchema(t *testing.T) *pgxpool.Pool {
 		t.Fatalf("create schema: %v", err)
 	}
 	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), "DROP SCHEMA "+schema+" CASCADE") })
-	migration, err := os.ReadFile("../../migrations/000001_init_schema.up.sql")
-	if err != nil {
-		t.Fatalf("read migration: %v", err)
+	// Seluruh migrasi: repository membaca kolom kategori/booking_mode/
+	// total_tables dari migrasi terbaru (issue #43).
+	migrations, err := filepath.Glob("../../migrations/*.up.sql")
+	if err != nil || len(migrations) == 0 {
+		t.Fatalf("glob migrations: %v", err)
 	}
-	if _, err := pool.Exec(ctx, string(migration)); err != nil {
-		t.Fatalf("run migration: %v", err)
+	sort.Strings(migrations)
+	for _, file := range migrations {
+		migration, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatalf("read migration %s: %v", file, err)
+		}
+		if _, err := pool.Exec(ctx, string(migration)); err != nil {
+			t.Fatalf("run migration %s: %v", file, err)
+		}
 	}
 	return pool
 }
