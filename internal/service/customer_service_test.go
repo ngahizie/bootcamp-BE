@@ -78,7 +78,7 @@ func (f fakeGoogle) Exchange(context.Context, string, string) (GoogleProfile, er
 
 func newCustomerService(t *testing.T, store CustomerStore, google GoogleExchanger) *CustomerService {
 	t.Helper()
-	svc, err := NewCustomerService(store, "ganti-dengan-secret-uji-minimal-32-karakter", 24, google)
+	svc, err := NewCustomerService(store, nil, "ganti-dengan-secret-uji-minimal-32-karakter", 24, google)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -35,6 +35,11 @@ type CustomerStore interface {
 	UpdateProfile(ctx context.Context, c domain.Customer) (domain.Customer, error)
 }
 
+// CustomerBookingStore adalah kontrak riwayat booking pelanggan.
+type CustomerBookingStore interface {
+	ListBookingsByCustomerID(ctx context.Context, customerID string, limit, offset int) ([]domain.CustomerBooking, error)
+}
+
 // CustomerIdentity adalah identitas pelanggan terverifikasi dari JWT.
 type CustomerIdentity struct {
 	CustomerID string
@@ -73,6 +78,7 @@ type customerClaims struct {
 // CustomerService menangani register/login/Google/profil pelanggan.
 type CustomerService struct {
 	store     CustomerStore
+	bookings  CustomerBookingStore
 	secret    []byte
 	expiresIn time.Duration
 	dummyHash string
@@ -81,7 +87,7 @@ type CustomerService struct {
 }
 
 // NewCustomerService membuat service; google boleh nil (endpoint google 503).
-func NewCustomerService(store CustomerStore, secret string, expiresHours int, google GoogleExchanger) (*CustomerService, error) {
+func NewCustomerService(store CustomerStore, bookings CustomerBookingStore, secret string, expiresHours int, google GoogleExchanger) (*CustomerService, error) {
 	random := make([]byte, 32)
 	if _, err := rand.Read(random); err != nil {
 		return nil, fmt.Errorf("generate dummy password: %w", err)
@@ -92,6 +98,7 @@ func NewCustomerService(store CustomerStore, secret string, expiresHours int, go
 	}
 	return &CustomerService{
 		store:     store,
+		bookings:  bookings,
 		secret:    []byte(secret),
 		expiresIn: time.Duration(expiresHours) * time.Hour,
 		dummyHash: dummyHash,
@@ -344,4 +351,31 @@ func (s *CustomerService) VerifyCustomerToken(token string) (CustomerIdentity, e
 		return CustomerIdentity{}, domain.ErrInvalidCredentials
 	}
 	return CustomerIdentity{CustomerID: claims.Subject}, nil
+}
+
+// Batas pagination riwayat booking pelanggan (issue #28).
+const (
+	DefaultCustomerBookingsLimit = 20
+	MaxCustomerBookingsLimit     = 100
+)
+
+// ListBookings mengembalikan riwayat reservasi pelanggan dari sesi.
+// customer_id selalu dari identity terverifikasi, tidak pernah dari client,
+// sehingga pelanggan tidak bisa membaca riwayat orang lain (IDOR).
+func (s *CustomerService) ListBookings(
+	ctx context.Context, identity CustomerIdentity, limit, offset int,
+) ([]domain.CustomerBooking, error) {
+	if s.bookings == nil {
+		return []domain.CustomerBooking{}, nil
+	}
+	if limit <= 0 {
+		limit = DefaultCustomerBookingsLimit
+	}
+	if limit > MaxCustomerBookingsLimit {
+		limit = MaxCustomerBookingsLimit
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	return s.bookings.ListBookingsByCustomerID(ctx, identity.CustomerID, limit, offset)
 }

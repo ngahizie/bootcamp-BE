@@ -108,3 +108,18 @@ type BookedInterval struct {
 func FormatMinutes(minutes int) string {
 	return fmt.Sprintf("%02d:%02d", minutes/60, minutes%60)
 }
+
+// CustomerBooking adalah baris riwayat reservasi milik pelanggan login
+// (issue #28). Sengaja tanpa no_wa/catatan agar response riwayat tidak
+// membawa PII yang tidak dibutuhkan tab Aktivitas.
+type CustomerBooking struct {
+	ID          string
+	KodeBooking string
+	NamaUsaha   string
+	NamaLayanan string
+	Status      BookingStatus
+	Tanggal     string
+	JamMulai    string
+	JamSelesai  string
+	CreatedAt   time.Time
+}
