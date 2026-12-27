@@ -190,3 +190,142 @@ func TestDirectoryService_FilterNormalizationAndStoreError(t *testing.T) {
 		t.Fatal("error store harus diteruskan")
 	}
 }
+
+func TestDirectoryService_PaginationDefaultsAndSlicing(t *testing.T) {
+	businesses := make([]domain.DirectoryBusiness, 0, 5)
+	for i, id := range []string{"a", "b", "c", "d", "e"} {
+		businesses = append(businesses, directoryBusiness(id, "Usaha "+id, float64(5-i), nil, nil))
+	}
+	store := &fakeDirectoryStore{businesses: businesses}
+	svc := NewDirectoryService(store)
+
+	// Tanpa page/limit: default page 1, limit 20, semua 5 baris.
+	result, err := svc.ListDirectory(context.Background(), DirectoryQuery{})
+	if err != nil {
+		t.Fatalf("default: %v", err)
+	}
+	if result.Page != 1 || result.Limit != 20 || result.Total != 5 || result.TotalPages != 1 ||
+		len(result.Businesses) != 5 {
+		t.Errorf("default paginasi salah: page=%d limit=%d total=%d pages=%d len=%d",
+			result.Page, result.Limit, result.Total, result.TotalPages, len(result.Businesses))
+	}
+
+	// Halaman pertama & kedua dengan limit 2 (urutan rating desc: a,b | c,d | e).
+	page1, err := svc.ListDirectory(context.Background(), DirectoryQuery{Limit: "2"})
+	if err != nil {
+		t.Fatalf("limit=2: %v", err)
+	}
+	if page1.Page != 1 || page1.Limit != 2 || page1.Total != 5 || page1.TotalPages != 3 ||
+		len(page1.Businesses) != 2 || page1.Businesses[0].Business.ID != "a" || page1.Businesses[1].Business.ID != "b" {
+		t.Errorf("halaman 1 salah: %+v", page1)
+	}
+	page2, err := svc.ListDirectory(context.Background(), DirectoryQuery{Page: "2", Limit: "2"})
+	if err != nil {
+		t.Fatalf("page=2: %v", err)
+	}
+	if page2.Page != 2 || len(page2.Businesses) != 2 || page2.Businesses[0].Business.ID != "c" ||
+		page2.Businesses[1].Business.ID != "d" || page2.Total != 5 || page2.TotalPages != 3 {
+		t.Errorf("halaman 2 salah: %+v", page2)
+	}
+	page3, err := svc.ListDirectory(context.Background(), DirectoryQuery{Page: "3", Limit: "2"})
+	if err != nil {
+		t.Fatalf("page=3: %v", err)
+	}
+	if len(page3.Businesses) != 1 || page3.Businesses[0].Business.ID != "e" {
+		t.Errorf("halaman 3 harus berisi 1 baris (e): %+v", page3.Businesses)
+	}
+
+	// Page di luar jangkauan: Businesses kosong (non-nil) tapi meta tetap terisi.
+	beyond, err := svc.ListDirectory(context.Background(), DirectoryQuery{Page: "4", Limit: "2"})
+	if err != nil {
+		t.Fatalf("page=4: %v", err)
+	}
+	if beyond.Businesses == nil || len(beyond.Businesses) != 0 ||
+		beyond.Total != 5 || beyond.Page != 4 || beyond.Limit != 2 || beyond.TotalPages != 3 {
+		t.Errorf("page di luar jangkauan salah: %+v", beyond)
+	}
+	huge, err := svc.ListDirectory(context.Background(), DirectoryQuery{Page: "999999999999", Limit: "100"})
+	if err != nil {
+		t.Fatalf("page besar: %v", err)
+	}
+	if len(huge.Businesses) != 0 || huge.Total != 5 || huge.Page != 999999999999 {
+		t.Errorf("page besar harus kosong tanpa error: %+v", huge)
+	}
+
+	// Hasil kosong: total_pages 0, businesses [] non-nil.
+	empty, err := NewDirectoryService(&fakeDirectoryStore{}).ListDirectory(context.Background(), DirectoryQuery{})
+	if err != nil {
+		t.Fatalf("kosong: %v", err)
+	}
+	if empty.Businesses == nil || len(empty.Businesses) != 0 || empty.Total != 0 || empty.TotalPages != 0 ||
+		empty.Page != 1 || empty.Limit != 20 {
+		t.Errorf("hasil kosong salah: %+v", empty)
+	}
+
+	// Paginasi diterapkan setelah urutan nearest (jarak terdekat dulu).
+	store = &fakeDirectoryStore{businesses: []domain.DirectoryBusiness{
+		directoryBusiness("far", "Jauh", 5.0, floatPtr(-6.9175), floatPtr(107.6191)),
+		directoryBusiness("near", "Dekat", 3.0, floatPtr(-6.8850), floatPtr(107.6130)),
+		directoryBusiness("mid", "Tengah", 4.0, floatPtr(-6.8900), floatPtr(107.6200)),
+	}}
+	svc = NewDirectoryService(store)
+	nearest, err := svc.ListDirectory(context.Background(), DirectoryQuery{
+		Sort: DirectorySortNearest, Lat: floatPtr(-6.8850), Lng: floatPtr(107.6130),
+		Page: "2", Limit: "1",
+	})
+	if err != nil {
+		t.Fatalf("nearest page 2: %v", err)
+	}
+	if len(nearest.Businesses) != 1 || nearest.Businesses[0].Business.ID != "mid" || nearest.Total != 3 ||
+		nearest.TotalPages != 3 {
+		t.Errorf("nearest halaman 2 harus 'mid': %+v", nearest)
+	}
+}
+
+func TestDirectoryService_PaginationValidation(t *testing.T) {
+	cases := []struct {
+		name    string
+		query   DirectoryQuery
+		field   string
+		wantMsg string
+	}{
+		{"page nol", DirectoryQuery{Page: "0"}, "page", "page harus bilangan bulat >= 1"},
+		{"page negatif", DirectoryQuery{Page: "-1"}, "page", "page harus bilangan bulat >= 1"},
+		{"page bukan angka", DirectoryQuery{Page: "abc"}, "page", "page harus bilangan bulat >= 1"},
+		{"page desimal", DirectoryQuery{Page: "1.5"}, "page", "page harus bilangan bulat >= 1"},
+		{"page overflow", DirectoryQuery{Page: "99999999999999999999"}, "page", "page harus bilangan bulat >= 1"},
+		{"limit nol", DirectoryQuery{Limit: "0"}, "limit", "limit harus bilangan bulat 1-100"},
+		{"limit negatif", DirectoryQuery{Limit: "-5"}, "limit", "limit harus bilangan bulat 1-100"},
+		{"limit di atas 100", DirectoryQuery{Limit: "101"}, "limit", "limit harus bilangan bulat 1-100"},
+		{"limit bukan angka", DirectoryQuery{Limit: "banyak"}, "limit", "limit harus bilangan bulat 1-100"},
+		{"page dan limit invalid", DirectoryQuery{Page: "x", Limit: "y"}, "page", "page harus bilangan bulat >= 1"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &fakeDirectoryStore{}
+			svc := NewDirectoryService(store)
+			_, err := svc.ListDirectory(context.Background(), tc.query)
+			var validationErr *domain.ValidationError
+			if !errors.As(err, &validationErr) {
+				t.Fatalf("error %v, want ValidationError", err)
+			}
+			if got := validationErr.Details[tc.field]; got != tc.wantMsg {
+				t.Errorf("details[%q] = %q, want %q", tc.field, got, tc.wantMsg)
+			}
+			if store.calls != 0 {
+				t.Errorf("store dipanggil %d kali untuk input invalid, want 0", store.calls)
+			}
+		})
+	}
+
+	// Batas valid: page=1 & limit=100 diterima dan diteruskan.
+	store := &fakeDirectoryStore{}
+	svc := NewDirectoryService(store)
+	result, err := svc.ListDirectory(context.Background(), DirectoryQuery{Page: "1", Limit: "100"})
+	if err != nil {
+		t.Fatalf("batas valid harus diterima: %v", err)
+	}
+	if result.Page != 1 || result.Limit != 100 || store.calls != 1 {
+		t.Errorf("batas valid salah: %+v calls=%d", result, store.calls)
+	}
+}

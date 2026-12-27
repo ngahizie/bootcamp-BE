@@ -231,7 +231,11 @@ Semua env dibaca & divalidasi di `internal/config` saat startup; aplikasi gagal 
 | `RATE_LIMIT_LOGIN_PER_MIN` | tidak | `5` | Kegagalan login per IP+identifier (admin/pelanggan/Google) + register per IP; agregat kegagalan per IP 6× nilai ini |
 | `RATE_LIMIT_SLOTS_PER_MIN` | tidak | `60` | Per IP untuk `GET slots` |
 | `RATE_LIMIT_TICKET_PER_MIN` | tidak | `30` | Per IP untuk `GET ticket` |
+feat/38-pagination-rate-limit
+| `RATE_LIMIT_DIRECTORY_PER_MIN` | tidak | `60` | Per IP untuk `GET /api/v1/public/businesses` (direktori UMKM) |
+| `TRUSTED_PROXIES` | tidak | kosong | CIDR proxy tepercaya untuk `X-Forwarded-For`; kosong = pakai RemoteAddr |
 | `TRUSTED_PROXIES` | tidak | kosong | CIDR reverse proxy sendiri untuk `X-Forwarded-For`, atau token `vercel` khusus deployment Vercel; kosong = pakai RemoteAddr; `/0` ditolak |
+main
 | `LOG_LEVEL` | tidak | `info` | `debug`/`info`/`warn`/`error` |
 | `DB_MAX_CONNS` | tidak | `10` | Ukuran pool pgx; Vercel `1` (transaction pooler Supabase 6543), Railway ±`5`, lokal `10` |
 

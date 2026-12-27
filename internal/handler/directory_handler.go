@@ -48,21 +48,33 @@ type directoryBusinessResponse struct {
 	DistanceKM    *float64 `json:"distance_km"`
 }
 
+type directoryMetaResponse struct {
+	Page       int `json:"page"`
+	Limit      int `json:"limit"`
+	Total      int `json:"total"`
+	TotalPages int `json:"total_pages"`
+}
+
 type directoryListResponse struct {
 	Businesses []directoryBusinessResponse `json:"businesses"`
 	Total      int                         `json:"total"`
+	Meta       directoryMetaResponse       `json:"meta"`
 }
 
-// List melayani GET /api/v1/public/businesses?q=&category=&sort=&lat=&lng=.
+// List melayani GET /api/v1/public/businesses?q=&category=&sort=&lat=&lng=&page=&limit=.
 // Setiap parameter opsional hanya boleh muncul sekali; lat/lng di-parse
-// sebagai angka desimal dan rentangnya divalidasi service. Daftar kosong
-// dikirim sebagai [] (bukan null) dengan total 0.
+// sebagai angka desimal dan rentangnya divalidasi service, sedangkan
+// page/limit divalidasi service (bilangan bulat dalam rentang). Daftar kosong
+// dikirim sebagai [] (bukan null) dengan total 0. `total` = jumlah seluruh
+// baris yang cocok (sama dengan `meta.total`), `businesses` = satu halaman.
 func (h *DirectoryHandler) List(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	details := map[string]string{}
 	q := optionalQueryValue(query, "q", details)
 	category := optionalQueryValue(query, "category", details)
 	sortParam := optionalQueryValue(query, "sort", details)
+	page := optionalQueryValue(query, "page", details)
+	limit := optionalQueryValue(query, "limit", details)
 
 	var lat, lng *float64
 	if raw := optionalQueryValue(query, "lat", details); raw != "" {
@@ -92,6 +104,8 @@ func (h *DirectoryHandler) List(w http.ResponseWriter, r *http.Request) {
 		Sort:     sortParam,
 		Lat:      lat,
 		Lng:      lng,
+		Page:     page,
+		Limit:    limit,
 	})
 	if err != nil {
 		writeServiceError(w, r, h.logger, err)
@@ -123,6 +137,12 @@ func (h *DirectoryHandler) List(w http.ResponseWriter, r *http.Request) {
 	}
 	WriteSuccess(w, http.StatusOK, directoryListResponse{
 		Businesses: businesses,
-		Total:      len(businesses),
+		Total:      result.Total,
+		Meta: directoryMetaResponse{
+			Page:       result.Page,
+			Limit:      result.Limit,
+			Total:      result.Total,
+			TotalPages: result.TotalPages,
+		},
 	}, nil)
 }
