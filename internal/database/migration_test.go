@@ -264,8 +264,9 @@ func TestMigration001_DownRemovesTables(t *testing.T) {
 }
 
 // TestMigrationNormalization_UpDownUp membuktikan issue #40: migrasi
-// 000003-000006 di atas baseline 000001+000002, constraint negatif, lalu
-// siklus down (000006..000003) dan up lagi dalam schema uji terpisah.
+// 000003-000007 di atas baseline main 000001+000002+000004, backfill
+// image_url kosong/spasi, constraint negatif, lalu siklus down
+// (000007..000003) dan up lagi dalam schema uji terpisah.
 func TestMigrationNormalization_UpDownUp(t *testing.T) {
 	ups := []string{
 		migUp,
@@ -274,16 +275,39 @@ func TestMigrationNormalization_UpDownUp(t *testing.T) {
 		"../../migrations/000004_customers.up.sql",
 		"../../migrations/000005_business_photos_breaks_status_and_duration.up.sql",
 		"../../migrations/000006_db_triggers_constraints_and_rls.up.sql",
+		"../../migrations/000007_customers_hardening.up.sql",
 	}
 	downs := []string{
+		"../../migrations/000007_customers_hardening.down.sql",
 		"../../migrations/000006_db_triggers_constraints_and_rls.down.sql",
 		"../../migrations/000005_business_photos_breaks_status_and_duration.down.sql",
 		"../../migrations/000004_customers.down.sql",
 		"../../migrations/000003_business_categories_and_directory_normalization.down.sql",
 	}
-	tx := openMigrationTx(t, ups...)
-	seedReferenceRows(t, tx)
+	// Baseline main dulu, seed image_url kosong/spasi/valid, baru normalisasi.
+	tx := openMigrationTx(t, ups[0], ups[1])
 	ctx := context.Background()
+	execOK(t, tx, `
+		INSERT INTO businesses (id, slug, nama_usaha, alamat, no_wa, jam_buka, jam_tutup,
+			jam_istirahat_mulai, jam_istirahat_selesai, image_url)
+		VALUES
+			($1, 'biz-a', 'Biz A', 'Alamat A', '6281234567890', '09:00', '20:00', '12:00', '13:00', ''),
+			($2, 'biz-b', 'Biz B', 'Alamat B', '6281234567891', '09:00', '20:00', '12:00', '13:00', '   ')
+	`, bizAID, bizBID)
+	execOK(t, tx, `
+		INSERT INTO services (id, business_id, nama_layanan, harga, durasi_menit)
+		VALUES
+			($1, $2, 'Potong Rambut', 35000, 30),
+			($3, $4, 'Cukur Jenggot', 25000, 30)
+	`, svcAID, bizAID, svcBID, bizBID)
+	for _, path := range ups[2:] {
+		execSQLFile(t, tx, path)
+	}
+	// Backfill: kosong/spasi menjadi NULL, bukan gagal CHECK 23514.
+	var fotoNull int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM businesses WHERE foto_utama IS NULL`).Scan(&fotoNull); err != nil || fotoNull != 2 {
+		t.Fatalf("foto_utama NULL setelah backfill = %d, err %v; want 2", fotoNull, err)
+	}
 
 	// Seed kategori baku + FK menolak kategori bebas.
 	var categories int
@@ -311,11 +335,13 @@ func TestMigrationNormalization_UpDownUp(t *testing.T) {
 	expectSQLState(t, tx, "23514", `UPDATE businesses SET tutup_sampai_tanggal = '2026-12-31' WHERE id = $1`, bizAID)
 	execOK(t, tx, `UPDATE businesses SET status_toko = 'closed', tutup_sampai_tanggal = '2026-12-31' WHERE id = $1`, bizAID)
 
-	// Customers: local wajib password+telepon, google wajib google_sub.
+	// Customers main (000004): local wajib password, telepon opsional;
+	// google wajib google_sub; avatar_url dari 000007 tersedia.
 	execOK(t, tx, `INSERT INTO customers (nama, email, telepon, password_hash) VALUES ('Budi Santoso', 'budi@example.com', '6281234567890', 'hash')`)
-	execOK(t, tx, `INSERT INTO customers (nama, email, provider, google_sub) VALUES ('Siti Aminah', 'siti@example.com', 'google', 'sub-123')`)
-	expectSQLState(t, tx, "23514", `INSERT INTO customers (nama, email, password_hash) VALUES ('Tanpa Telepon', 'x@example.com', 'hash')`)
+	execOK(t, tx, `INSERT INTO customers (nama, email, provider, google_sub, avatar_url) VALUES ('Siti Aminah', 'siti@example.com', 'google', 'sub-123', 'https://img.example/avatar.jpg')`)
+	execOK(t, tx, `INSERT INTO customers (nama, email, password_hash) VALUES ('Tanpa Telepon', 'x@example.com', 'hash')`)
 	expectSQLState(t, tx, "23514", `INSERT INTO customers (nama, email, provider) VALUES ('Tanpa Sub', 'y@example.com', 'google')`)
+	expectSQLState(t, tx, "23514", `INSERT INTO customers (nama, email) VALUES ('Tanpa Password', 'z@example.com')`)
 
 	// Trigger updated_at + RLS aktif di semua tabel.
 	var rlsCount int
@@ -326,7 +352,7 @@ func TestMigrationNormalization_UpDownUp(t *testing.T) {
 		t.Fatalf("tabel RLS = %d, err %v; want 10", rlsCount, err)
 	}
 
-	// Down 000006..000003 lalu up lagi harus bersih. Layanan 13 menit
+	// Down 000007..000003 lalu up lagi harus bersih. Layanan 13 menit
 	// dihapus dulu karena down 000005 memulihkan kelipatan 5.
 	execOK(t, tx, `DELETE FROM services WHERE durasi_menit = 13`)
 	for _, path := range downs {

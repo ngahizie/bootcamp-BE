@@ -28,7 +28,9 @@ ALTER TABLE businesses
     ADD COLUMN foto_utama TEXT
         CHECK (foto_utama IS NULL OR char_length(btrim(foto_utama)) > 0);
 
-UPDATE businesses SET foto_utama = image_url WHERE image_url IS NOT NULL;
+-- image_url kosong/spasi menjadi NULL agar tidak melanggar CHECK foto_utama.
+UPDATE businesses SET foto_utama = NULLIF(btrim(image_url), '')
+WHERE image_url IS NOT NULL;
 
 -- image_url (PR #32) dan foto_utama (PR #39) peran yang sama; kanonik
 -- foto_utama. API direktori tetap mengembalikan image_url sebagai alias DTO.

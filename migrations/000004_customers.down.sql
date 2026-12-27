@@ -1,3 +1,3 @@
-DROP INDEX IF EXISTS idx_bookings_customer_id_created;
-ALTER TABLE bookings DROP COLUMN customer_id;
-DROP TABLE customers;
+-- Hanya untuk lingkungan lokal/tes. Jangan jalankan di produksi tanpa backup.
+ALTER TABLE bookings DROP COLUMN IF EXISTS customer_id;
+DROP TABLE IF EXISTS customers;

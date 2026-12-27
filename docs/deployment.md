@@ -100,7 +100,7 @@ Keputusan: ADR-008 di `decisions.md`. Backend Go di Vercel (preset Go, region `s
 
 1. Buat project Supabase region Singapore; simpan password database di password manager, jangan di git/chat.
 2. Jalankan migrasi `migrations/000001_init_schema.up.sql` sekali lewat SQL Editor atau `migrate` dengan DSN **session pooler / koneksi langsung (port 5432)**. Jangan migrasi lewat transaction pooler.
-3. Aktifkan RLS di semua tabel publik (`businesses`, `business_weekly_holidays`, `business_special_holidays`, `users`, `services`, `bookings`) dan cabut grant dari `anon`/`authenticated` — hanya backend Go yang mengakses database.
+3. Migrasi mengaktifkan RLS tanpa policy di semua tabel publik dan mencabut grant `anon`/`authenticated`. Konsekuensinya `DATABASE_URL` runtime wajib role owner/`BYPASSRLS` (Supabase `postgres`); role non-owner tanpa policy membaca 0 baris secara senyap.
 4. Cek Advisors → Security sampai 0 error (terutama `rls_disabled_in_public`).
 5. Ambil connection string **transaction pooler (port 6543)** untuk runtime, tambahkan `sslmode=require`.
 
@@ -123,7 +123,7 @@ Jika Vercel tidak bisa dipakai: buat service Railway dari repo ini — `railway.
    - `JWT_SECRET` baru, acak ≥ 32 byte; aplikasi wajib gagal start jika masih default/lemah.
    - `CORS_ALLOWED_ORIGINS` tepat domain FE produksi (HTTPS, tanpa wildcard).
    - `COOKIE_SECURE=true`; `COOKIE_SAME_SITE` sesuai topologi domain (lihat OD-05 di `decisions.md`).
-   - `DATABASE_URL` memakai role aplikasi non-superuser tanpa hak DDL; pertimbangkan `sslmode=require`.
+   - `DATABASE_URL` memakai role owner/`BYPASSRLS` (Supabase `postgres`) karena RLS tanpa policy; role non-owner membaca 0 baris senyap. Pertimbangkan `sslmode=verify-full` bila CA tersedia.
    - `TRUSTED_PROXIES` diisi CIDR reverse proxy/load balancer jika ada; jika tidak, biarkan kosong.
 2. **Database**
    - Migrasi `000001_init_schema.up.sql` sukses; ekstensi `pgcrypto` & `btree_gist` aktif.

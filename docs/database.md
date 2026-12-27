@@ -210,12 +210,36 @@ Sumber tunggal reservasi online & walk-in.
 | `status` | VARCHAR(20) | no | default `'menunggu'`; CHECK in (`menunggu`,`sedang_dilayani`,`selesai`,`batal`) |
 | `sumber` | VARCHAR(20) | no | default `'online'`; CHECK in (`online`,`walk_in`) |
 | `slot_range` | INT4RANGE | generated | `GENERATED ALWAYS AS (CASE WHEN jam_selesai > jam_mulai THEN int4range(menit(jam_mulai), menit(jam_selesai), '[)') ELSE NULL END) STORED` |
+| `customer_id` | UUID | yes | FK → `customers(id)` ON DELETE SET NULL (migrasi `000004_customers`); NULL untuk booking tamu/walk-in |
 | `created_at` | TIMESTAMPTZ | no | `NOW()` |
 | `updated_at` | TIMESTAMPTZ | no | `NOW()` |
 | — | CHECK | — | `chk_booking_time`: `jam_selesai > jam_mulai` |
 | — | EXCLUDE | — | `excl_bookings_no_overlap`: `USING GIST (business_id WITH =, tanggal WITH =, slot_range WITH &&) WHERE status IN ('menunggu','sedang_dilayani')` |
 
 > **Kenapa `slot_range` memakai menit?** `jam_mulai`/`jam_selesai` adalah `TIME` lokal tanpa tanggal; mengubahnya ke `int4range` menit sejak 00:00 membuat operator overlap `&&` bekerja pada rentang half-open `[mulai, selesai)`. Booking `09:00–09:30` (`[540,570)`) dan `09:30–10:00` (`[570,600)`) tidak bentrok, sedangkan `09:15–09:45` (`[555,585)`) bentrok dan ditolak PostgreSQL dengan SQLSTATE `23P01`.
+
+### 3.7 `customers` (migrasi `000004_customers`, issue #33)
+Akun pelanggan SIRAM, terpisah dari `users` admin. Login lokal
+(email/telepon + password Argon2id) atau Google OAuth.
+
+| Kolom | Tipe | Null | Constraint/Catatan |
+|---|---|---|---|
+| `id` | UUID | no | PK |
+| `nama` | VARCHAR(120) | no | CHECK panjang trim 2–120 |
+| `email` | VARCHAR(150) | no | UNIQUE, lowercase |
+| `telepon` | VARCHAR(20) | yes | UNIQUE, format `628…` |
+| `kota` | VARCHAR(100) | no | default `''` |
+| `password_hash` | VARCHAR(255) | yes | Argon2id; NULL untuk akun google-only |
+| `provider` | VARCHAR(20) | no | `local` \| `google`; local wajib password, google wajib `google_sub` |
+| `google_sub` | VARCHAR(255) | yes | UNIQUE, subject Google |
+| `needs_profile_completion` | BOOLEAN | no | true bila telepon/kota belum lengkap |
+| `created_at`/`updated_at` | TIMESTAMPTZ | no | `NOW()` |
+
+RLS aktif tanpa policy + `REVOKE ALL` dari `anon`/`authenticated`
+(Supabase); hanya backend Go yang mengakses. Linking Google ke akun
+lokal menginvalidasi password lama (lihat `security.md` §6.5).
+`avatar_url` dan index riwayat komposit ditambahkan migrasi
+`000007_customers_hardening` (issue #40).
 
 ## 4. DDL Referensi (Terverifikasi)
 
@@ -493,7 +517,13 @@ Lingkungan: `psql (PostgreSQL) 18.3`, database tes terpisah `reservasi_umkm_test
 
 - Semua perubahan skema wajib lewat file migrasi baru di `migrations/`; jangan mengubah migrasi yang sudah diterapkan di lingkungan bersama.
 - Migrasi produksi bersifat forward-only; file `.down.sql` disediakan untuk lokal/tes tetapi **jangan menjalankan down yang menghapus data di produksi** tanpa backup & izin eksplisit.
-- Aplikasi berjalan dengan role DB non-superuser tanpa hak DDL; migrasi memakai role/DSN terpisah.
+- RLS aktif **tanpa policy** di semua tabel: role non-owner tanpa
+  `BYPASSRLS` akan membaca **0 baris secara senyap**. Karena hanya backend
+  Go yang mengakses DB, `DATABASE_URL` runtime **wajib** memakai role
+  owner/`BYPASSRLS` (di Supabase: role `postgres` lewat pooler). Jangan
+  memakai role aplikasi non-owner tanpa policy; bila kelak perlu role
+  least-privilege, tambahkan policy eksplisit per tabel lebih dulu.
+  Migrasi memakai DSN session pooler/direct (5432), bukan transaction pooler.
 - Setiap migrasi skema wajib punya tes constraint di PostgreSQL nyata (lihat `testing.md`).
 - Jangan menjalankan `DROP`/`TRUNCATE` database pengembangan bersama tanpa izin.
 
@@ -501,11 +531,11 @@ Lingkungan: `psql (PostgreSQL) 18.3`, database tes terpisah `reservasi_umkm_test
 
 - **OD-01:** Multi-staf/pilihan staf ditunda; skema `staff`/`bookings.staff_id` belum ada.
 - **OD-02:** Apakah harga/nama layanan perlu di-snapshot di booking untuk riwayat transaksi (saat ini join layanan terkini).
-- **OD-03:** Apakah butuh RLS PostgreSQL sebagai defense-in-depth multi-tenant (saat ini isolasi lewat query + tes IDOR + role least-privilege).
+- **OD-03:** SELESAI (issue #40): RLS aktif tanpa policy di semua tabel sebagai deny-all untuk `anon`/`authenticated`; isolasi tenant tetap lewat query + tes IDOR, backend wajib owner/`BYPASSRLS` (lihat §10).
 - **OD-04:** Revocation/refresh token admin (saat ini JWT stateless 24 jam di cookie HttpOnly).
 
 
-## 4. Normalisasi Issue #40 (migrasi 000003–000006)
+## 12. Normalisasi Issue #40 (migrasi 000003–000007)
 
 `000002_business_directory` sudah ter-merge lewat PR #32, jadi rancangan
 issue #40 dilanjutkan tanpa menulis ulang migrasi terpakai:
@@ -514,9 +544,8 @@ issue #40 dilanjutkan tanpa menulis ulang migrasi terpakai:
   `business_categories` (seed `fashion-style`, `health`, `restaurant-cafe`),
   FK `businesses.category`, `review_count`, `foto_utama` kanonik
   (`image_url` di-backfill lalu di-drop; alias API dipertahankan di query).
-- `000004_customers` — `customers` (local wajib password+telepon, google
-  wajib `google_sub`, `avatar_url`), `bookings.customer_id` ON DELETE SET
-  NULL + index riwayat. Menggantikan migrasi PR #36.
+- `000004_customers` — sudah ter-merge lewat PR #36 (`customers` local/Google,
+  `bookings.customer_id` ON DELETE SET NULL); PR ini tidak mengubahnya.
 - `000005_business_photos_breaks_status_and_duration` — `business_photos`
   (urutan 1–6 unik per usaha, API mengembalikan `galeri_foto` terurut),
   `business_break_windows` (exclusion GIST anti-overlap), `status_toko` +
@@ -525,6 +554,15 @@ issue #40 dilanjutkan tanpa menulis ulang migrasi terpakai:
 - `000006_db_triggers_constraints_and_rls` — `users.nama`/`role`/cek email,
   trigger `set_updated_at()` di businesses/users/customers/services/bookings,
   RLS + `REVOKE ALL FROM anon, authenticated` di seluruh 10 tabel.
+  **Preflight wajib sebelum 000006:** email `users` yang duplikat beda
+  kapital atau tanpa `@` membuat migrasi gagal (normalisasi lowercase lalu
+  CHECK/UNIQUE); bersihkan duplikat dan email invalid lebih dulu.
+- `000007_customers_hardening` — `customers.avatar_url` + index riwayat
+  komposit `bookings(customer_id, created_at DESC)`.
+
+Catatan `business_break_windows.break_range`: dihitung dari jam+menit saja,
+**detik diabaikan** (mis. 15:00:45 dianggap 15:00). API/jadwal memakai
+presisi menit; jangan mengandalkan detik pada jam jeda.
 
 Seeder demo (#14) belum ada di repo; saat dibuat, seeder wajib idempotent dan
 mengisi kategori baku di atas sebelum `businesses.category`.
