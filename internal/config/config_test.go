@@ -45,8 +45,23 @@ func TestFromLookup_DevDefaults(t *testing.T) {
 	if cfg.LogLevel != "info" || cfg.DBMaxConns != 10 {
 		t.Errorf("default log/db conns salah: %s/%d", cfg.LogLevel, cfg.DBMaxConns)
 	}
+	if cfg.RateLimitDirectoryPerMin != 60 {
+		t.Errorf("RateLimitDirectoryPerMin default = %d, want 60", cfg.RateLimitDirectoryPerMin)
+	}
 	if cfg.Addr() != ":8080" {
 		t.Errorf("Addr = %q", cfg.Addr())
+	}
+}
+
+func TestFromLookup_DirectoryRateLimitOverride(t *testing.T) {
+	env := baseEnv()
+	env["RATE_LIMIT_DIRECTORY_PER_MIN"] = "120"
+	cfg, err := FromLookup(testLookup(env))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if cfg.RateLimitDirectoryPerMin != 120 {
+		t.Errorf("RateLimitDirectoryPerMin = %d, want 120", cfg.RateLimitDirectoryPerMin)
 	}
 }
 
@@ -81,6 +96,8 @@ func TestFromLookup_InvalidConfigs(t *testing.T) {
 		{"granularity not multiple of 5", func(e map[string]string) { e["SLOT_GRANULARITY_MINUTES"] = "12" }, "multiple of 5"},
 		{"granularity too large", func(e map[string]string) { e["SLOT_GRANULARITY_MINUTES"] = "90" }, "SLOT_GRANULARITY_MINUTES"},
 		{"rate limit zero", func(e map[string]string) { e["RATE_LIMIT_BOOKING_PER_MIN"] = "0" }, "RATE_LIMIT_BOOKING_PER_MIN"},
+		{"rate limit directory zero", func(e map[string]string) { e["RATE_LIMIT_DIRECTORY_PER_MIN"] = "0" }, "RATE_LIMIT_DIRECTORY_PER_MIN"},
+		{"rate limit directory too large", func(e map[string]string) { e["RATE_LIMIT_DIRECTORY_PER_MIN"] = "10001" }, "RATE_LIMIT_DIRECTORY_PER_MIN"},
 		{"invalid log level", func(e map[string]string) { e["LOG_LEVEL"] = "trace" }, "LOG_LEVEL"},
 		{"trusted proxy invalid", func(e map[string]string) { e["TRUSTED_PROXIES"] = "10.0.0.1" }, "TRUSTED_PROXIES"},
 		{"db max conns too large", func(e map[string]string) { e["DB_MAX_CONNS"] = "101" }, "DB_MAX_CONNS"},

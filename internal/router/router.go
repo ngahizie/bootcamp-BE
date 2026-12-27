@@ -82,8 +82,10 @@ func New(deps Dependencies) http.Handler {
 
 		// Profil usaha publik: tanpa auth, hanya layanan aktif.
 		r.Get("/api/v1/businesses/{slug}", publicHandler.GetBusinessProfile)
-		// Direktori UMKM publik: search, filter kategori, urut rating/jarak.
-		r.Get("/api/v1/public/businesses", directoryHandler.List)
+		// Direktori UMKM publik: search, filter kategori, urut rating/jarak,
+		// paginasi page/limit, rate limit per IP (issue #38).
+		r.With(middleware.RateLimit(deps.Config.RateLimitDirectoryPerMin, deps.Config.TrustedProxies)).
+			Get("/api/v1/public/businesses", directoryHandler.List)
 		// Daftar slot kosong publik, rate limit per IP (issue #13).
 		r.With(middleware.RateLimit(deps.Config.RateLimitSlotsPerMin, deps.Config.TrustedProxies)).
 			Get("/api/v1/businesses/{slug}/slots", slotHandler.ListSlots)
