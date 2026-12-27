@@ -57,6 +57,8 @@ type Config struct {
 	TrustedProxies         []netip.Prefix
 	LogLevel               string
 	DBMaxConns             int32
+	GoogleClientID         string
+	GoogleClientSecret     string
 }
 
 // Load membaca environment variable (plus .env untuk non-produksi) lalu memvalidasinya.
@@ -209,6 +211,20 @@ func FromLookup(lookup func(string) string) (Config, error) {
 		return Config{}, errors.New("LOG_LEVEL must be one of debug, info, warn, error")
 	}
 
+	// Google OAuth opsional: kosong/placeholder = endpoint google balas 503,
+	// aplikasi tetap jalan. Keduanya harus terisi bersamaan.
+	cfg.GoogleClientID = get("GOOGLE_CLIENT_ID")
+	cfg.GoogleClientSecret = lookup("GOOGLE_CLIENT_SECRET")
+	if isPlaceholderSecret(cfg.GoogleClientID) {
+		cfg.GoogleClientID = ""
+	}
+	if isPlaceholderSecret(cfg.GoogleClientSecret) {
+		cfg.GoogleClientSecret = ""
+	}
+	if (cfg.GoogleClientID == "") != (cfg.GoogleClientSecret == "") {
+		return Config{}, errors.New("GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET must be set together")
+	}
+
 	conns, err := intVar(get, "DB_MAX_CONNS", defaultDBMaxConns, 1, 100)
 	if err != nil {
 		return Config{}, err
@@ -274,7 +290,7 @@ func validateDatabaseURL(raw string) error {
 
 func isPlaceholderSecret(secret string) bool {
 	lower := strings.ToLower(secret)
-	placeholders := []string{"change-me", "changeme", "replace-me", "replace-with", "example", "dev-only"}
+	placeholders := []string{"change-me", "changeme", "replace-me", "replace-with", "example", "dev-only", "ganti-dengan"}
 	for _, marker := range placeholders {
 		if strings.Contains(lower, marker) {
 			return true

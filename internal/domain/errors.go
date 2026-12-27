@@ -47,3 +47,12 @@ type ValidationError struct {
 func (e *ValidationError) Error() string {
 	return "validation error"
 }
+
+// ErrConflict dikembalikan saat nilai unik (email/telepon pelanggan) sudah
+// dipakai akun lain. Handler memetakannya menjadi 409 CONFLICT generik agar
+// tidak membocorkan field mana yang bertabrakan.
+var ErrConflict = errors.New("conflict")
+
+// ErrGoogleNotConfigured dikembalikan saat login Google dipakai tetapi
+// GOOGLE_CLIENT_ID/SECRET belum dikonfigurasi. Handler: 503.
+var ErrGoogleNotConfigured = errors.New("google oauth not configured")

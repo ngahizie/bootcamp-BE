@@ -370,3 +370,29 @@ Aturan:
 - `enable_staff_selection`: MVP hanya boleh `false`; `true` → `400 VALIDATION_ERROR` dengan pesan fitur belum tersedia (OD-01).
 - `slug` tidak diubah lewat endpoint ini.
 - Response `200` berisi data business admin lengkap (termasuk `slug`, holiday arrays, dll).
+
+## 5. Auth Pelanggan (Issue #33)
+
+Cookie sesi pelanggan `customer_session` (HttpOnly) terpisah dari
+`admin_session`; JWT membawa klaim `typ=customer` dan tidak bisa dipakai
+sebagai token admin, begitu pula sebaliknya. Token tidak pernah ada di body.
+
+- `POST /api/v1/public/customers/register` — `{nama, email, telepon?, kota?, password}`
+  (password min 8). Sukses `201 {customer, expires_in, is_new}` + cookie.
+  Email/telepon sudah terdaftar → `409 CONFLICT` generik.
+- `POST /api/v1/public/customers/login` — `{identifier, password}`; identifier
+  email atau nomor telepon (`08xx`/`628xx`). Gagal selalu `401` generik.
+- `POST /api/v1/public/customers/google` — `{code, redirect_uri}`; code ditukar
+  ke Google, `id_token` divalidasi (iss/aud/exp/email_verified). Pelanggan baru
+  `201` dengan `needs_profile_completion=true`. Bila `GOOGLE_CLIENT_ID/SECRET`
+  belum dikonfigurasi → `503 SERVICE_UNAVAILABLE`. Email yang sudah terdaftar
+  sebagai akun lokal → `409` (tidak ditautkan diam-diam).
+- `GET /api/v1/public/customers/me` — profil dari cookie sesi.
+- `PATCH /api/v1/public/customers/me` — `{nama?, email?, telepon?, kota?}`;
+  `needs_profile_completion` menjadi `false` bila telepon+kota terisi.
+  Konflik email/telepon → `409 CONFLICT`.
+- `POST /api/v1/public/customers/logout` — meng-expire cookie.
+
+Register/login/google di-rate-limit per IP seperti login admin; PATCH/logout
+wajib Origin allowlist (CSRF). Objek `customer`:
+`{id, nama, email, telepon, kota, provider, needs_profile_completion}`.

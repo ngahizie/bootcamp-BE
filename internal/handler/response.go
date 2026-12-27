@@ -36,6 +36,10 @@ func writeServiceError(w http.ResponseWriter, r *http.Request, logger *slog.Logg
 	switch {
 	case errors.Is(err, domain.ErrInvalidCredentials):
 		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "Email atau password salah", nil)
+	case errors.Is(err, domain.ErrConflict):
+		WriteError(w, http.StatusConflict, "CONFLICT", "Data sudah terdaftar, silakan masuk atau gunakan data lain", nil)
+	case errors.Is(err, domain.ErrGoogleNotConfigured):
+		WriteError(w, http.StatusServiceUnavailable, "SERVICE_UNAVAILABLE", "Login Google belum dikonfigurasi", nil)
 	case errors.Is(err, domain.ErrNotFound):
 		WriteError(w, http.StatusNotFound, "NOT_FOUND", "Resource tidak ditemukan", nil)
 	case errors.Is(err, domain.ErrServiceInactive):
