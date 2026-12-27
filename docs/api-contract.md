@@ -82,6 +82,7 @@ Response `200`:
       "jam_istirahat_selesai": "13:00",
       "hari_libur_rutin": [1],
       "tanggal_libur_khusus": ["2026-12-25"],
+      "jam_slot_terblokir": ["10:00-10:30"],
       "enable_staff_selection": false,
       "timezone": "Asia/Jakarta"
     },
@@ -98,6 +99,8 @@ Response `200`:
 ```
 - `hari_libur_rutin`: array integer unik 0–6 (0=Minggu..6=Sabtu).
 - `tanggal_libur_khusus`: array string `YYYY-MM-DD` terurut.
+- `jam_slot_terblokir`: jeda tambahan terurut `string[]` berformat
+  `"HH:MM-HH:MM"` (issue #34), selalu array (kosong bila tidak ada).
 - Hanya layanan `is_active=true` yang dikembalikan.
 - `no_wa` usaha adalah nomor publik usaha (bukan nomor pelanggan).
 
@@ -105,7 +108,13 @@ Response `200`:
 `GET /api/v1/businesses/:slug/slots?service_id={uuid}&date={YYYY-MM-DD}`
 
 - Query wajib keduanya; `service_id` harus layanan aktif milik usaha; `date` format valid.
-- Kandidat slot setiap `SLOT_GRANULARITY_MINUTES` (default 15 menit) mulai `jam_buka`; hanya slot yang seluruh rentang `[jam_mulai, jam_selesai)` valid sesuai `prd.md` §4.1 yang dikembalikan.
+- Kandidat slot setiap `SLOT_GRANULARITY_MINUTES` (default 15 menit) dengan
+  `jam_mulai` sejajar kelipatan granularitas sejak tengah malam (kandidat
+  pertama kelipatan pertama >= `jam_buka`); hanya slot yang seluruh rentang
+  `[jam_mulai, jam_selesai)` valid sesuai `prd.md` §4.1 yang dikembalikan.
+  Durasi fleksibel tidak menggeser kandidat: booking 09:15 berdurasi 13
+  menit selesai 09:28, slot kosong berikutnya mulai 09:30. Slot yang
+  beririsan jam istirahat utama atau `jam_slot_terblokir` tidak ditawarkan.
 - Tanggal lampau/libur: `is_holiday` atau `slots: []` (tanggal lampau → `slots: []`).
 - Response `200`:
 ```json
@@ -385,7 +394,7 @@ Response `200`: objek booking admin dengan status terbaru.
   Response `200`.
 - `PATCH /api/v1/admin/services/:id/toggle` — balikkan `is_active`; response `200` objek layanan.
 - Tidak ada `DELETE` (layanan nonaktif tidak menghapus riwayat booking).
-- Validasi: `nama_layanan` 1–120 setelah trim; `harga` 0..100000000 integer; `durasi_menit` 5..480 kelipatan 5.
+- Validasi: `nama_layanan` 1–120 setelah trim; `harga` 0..100000000 integer; `durasi_menit` 1..480 menit fleksibel (issue #34; mis. 13).
 - Error `404` untuk ID tidak ada/tenant lain; `400 VALIDATION_ERROR`.
 
 ### 4.5 Pengaturan Usaha
@@ -405,6 +414,7 @@ Response `200`: objek booking admin dengan status terbaru.
   "jam_istirahat_selesai": "13:00",
   "hari_libur_rutin": [1],
   "tanggal_libur_khusus": ["2026-12-25"],
+  "jam_slot_terblokir": ["10:00-10:30"],
   "enable_staff_selection": false
 }
 ```
@@ -413,6 +423,14 @@ Aturan:
 - `no_wa` dinormalisasi ke `628xxx` sebelum simpan; response mengembalikan format `628xxx`.
 - `link_gmaps` boleh null; jika diisi wajib `https://` dan host allowlist (`maps.google.com`, `www.google.com`, `google.com`, `maps.app.goo.gl`, `goo.gl`).
 - `hari_libur_rutin`: integer unik 0–6; `tanggal_libur_khusus`: array unik `YYYY-MM-DD` valid.
+- `jam_slot_terblokir` opsional: absen/`null` mempertahankan jeda lama,
+  `[]` mengosongkan, array terisi mengganti seluruh set. Maks 20 rentang
+  `"HH:MM-HH:MM"` ketat, mulai < selesai, seluruhnya di dalam jam
+  operasional, tidak tumpang tindih/duplikat antarjeda maupun dengan jam
+  istirahat utama; pelanggaran → `400 VALIDATION_ERROR` detail
+  `jam_slot_terblokir`. Jeda lama yang menjadi tidak sah karena jam
+  operasional berubah juga ditolak bila field absen. Disimpan ternormalisasi
+  di tabel `business_break_windows`, bukan JSONB.
 - `enable_staff_selection`: MVP hanya boleh `false`; `true` → `400 VALIDATION_ERROR` dengan pesan fitur belum tersedia (OD-01).
 - `slug` tidak diubah lewat endpoint ini.
 - Response `200` berisi data business admin lengkap (termasuk `slug`, holiday arrays, dll).

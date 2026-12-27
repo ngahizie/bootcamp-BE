@@ -103,6 +103,7 @@ type updateBusinessRequest struct {
 	HariLiburRutin       *[]int    `json:"hari_libur_rutin"`
 	TanggalLiburKhusus   *[]string `json:"tanggal_libur_khusus"`
 	EnableStaffSelection *bool     `json:"enable_staff_selection"`
+	JamSlotTerblokir     *[]string `json:"jam_slot_terblokir"`
 }
 
 // UpdateBusiness melayani PUT /api/v1/admin/business dengan body penuh §4.5.
@@ -131,6 +132,7 @@ func (h *AdminHandler) UpdateBusiness(w http.ResponseWriter, r *http.Request) {
 		HariLiburRutin:       req.HariLiburRutin,
 		TanggalLiburKhusus:   req.TanggalLiburKhusus,
 		EnableStaffSelection: req.EnableStaffSelection,
+		JamSlotTerblokir:     req.JamSlotTerblokir,
 	})
 	if err != nil {
 		writeServiceError(w, r, h.logger, err)

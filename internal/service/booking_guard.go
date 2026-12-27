@@ -19,8 +19,9 @@ type BookingWindowInput struct {
 	// 00:00. jam_selesai selalu dihitung server dari durasi layanan.
 	StartMinutes int
 	Now          time.Time
-	// GranularityMinutes adalah langkah kandidat slot dari jam_buka;
-	// pelanggan memilih slot kandidat, bukan jam bebas (ADR-005).
+	// GranularityMinutes adalah langkah kandidat slot; jam_mulai wajib
+	// sejajar kelipatannya sejak tengah malam (issue #34), pelanggan
+	// memilih slot kandidat, bukan jam bebas.
 	GranularityMinutes int
 	BufferMinutes      int
 }
@@ -57,7 +58,7 @@ func ValidateBookingWindow(input BookingWindowInput) error {
 		return domain.ErrOutsideOperationalHours
 	case input.StartMinutes < window.openMinutes || end > window.closeMinutes:
 		return domain.ErrOutsideOperationalHours
-	case (input.StartMinutes-window.openMinutes)%input.GranularityMinutes != 0:
+	case input.StartMinutes%input.GranularityMinutes != 0:
 		return domain.ErrOutsideOperationalHours
 	case window.overlapsBreak(input.StartMinutes, end):
 		return domain.ErrOutsideOperationalHours

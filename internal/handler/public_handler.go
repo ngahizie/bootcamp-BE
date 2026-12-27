@@ -44,6 +44,7 @@ type fullBusinessResponse struct {
 	JamIstirahatSelesai  *string  `json:"jam_istirahat_selesai"`
 	HariLiburRutin       []int    `json:"hari_libur_rutin"`
 	TanggalLiburKhusus   []string `json:"tanggal_libur_khusus"`
+	JamSlotTerblokir     []string `json:"jam_slot_terblokir"`
 	EnableStaffSelection bool     `json:"enable_staff_selection"`
 	Timezone             string   `json:"timezone"`
 }
@@ -63,6 +64,7 @@ func toFullBusinessResponse(business domain.Business) fullBusinessResponse {
 		JamIstirahatSelesai:  business.JamIstirahatSelesai,
 		HariLiburRutin:       nonNilInts(business.HariLiburRutin),
 		TanggalLiburKhusus:   nonNilStrings(business.TanggalLiburKhusus),
+		JamSlotTerblokir:     nonNilStrings(business.JamSlotTerblokir),
 		EnableStaffSelection: business.EnableStaffSelection,
 		Timezone:             business.Timezone,
 	}

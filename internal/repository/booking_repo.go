@@ -195,6 +195,9 @@ func (r *BookingRepository) CreateBooking(
 		if err := loadHolidays(ctx, tx, &business); err != nil {
 			return err
 		}
+		if err := loadBreakWindows(ctx, tx, &business); err != nil {
+			return err
+		}
 		service, err := scanService(tx.QueryRow(ctx, `
 			SELECT `+serviceColumns+` FROM services
 			WHERE id = $1 AND business_id = $2`, params.ServiceID, params.BusinessID))
