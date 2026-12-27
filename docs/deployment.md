@@ -107,7 +107,7 @@ Keputusan: ADR-008 di `decisions.md`. Backend Go di Vercel (preset Go, region `s
 ### 7.2 Vercel
 
 1. Import repo / deploy dengan preset **Go**; `vercel.json` mengunci framework `go` dan region `sin1`. Entrypoint `cmd/api/main.go` terdeteksi otomatis; `Dockerfile`/`docker-compose.yml` tidak dipakai Vercel.
-2. Set environment Production (+ Preview bila perlu): `APP_ENV=production`, `DATABASE_URL` transaction pooler 6543, `DB_MAX_CONNS=1`, `JWT_SECRET` acak ≥ 32 byte, `CORS_ALLOWED_ORIGINS` origin FE HTTPS, `COOKIE_SECURE=true`, `COOKIE_SAME_SITE` sesuai OD-05. `PORT` di-inject Vercel dan menang atas `APP_PORT`.
+2. Set environment Production (+ Preview bila perlu): `APP_ENV=production`, `DATABASE_URL` transaction pooler 6543, `DB_MAX_CONNS=1`, `JWT_SECRET` acak ≥ 32 byte, `CORS_ALLOWED_ORIGINS` origin FE HTTPS, `COOKIE_SECURE=true`, `COOKIE_SAME_SITE` sesuai OD-05, dan `TRUSTED_PROXIES=vercel` (opt-in khusus Vercel agar rate limit memakai IP klien dari header yang ditimpa platform; jangan pakai nilai ini di Railway/lokal, dan jangan `0.0.0.0/0` — lihat `security.md` §6.1). `PORT` di-inject Vercel dan menang atas `APP_PORT`.
 3. Kode memakai pgx `QueryExecModeExec` khusus port 6543 (transaction pooler tidak mendukung named prepared statement).
 4. Verifikasi `GET /healthz` menjawab `200 {"status":"ok","database":"up",...}` dan route tidak dikenal menjawab 404 JSON aplikasi.
 5. Ingat batasnya: runtime Go Vercel masih Beta/serverless, rate limit in-memory per instance, tidak ada background job persisten.
@@ -124,7 +124,7 @@ Jika Vercel tidak bisa dipakai: buat service Railway dari repo ini — `railway.
    - `CORS_ALLOWED_ORIGINS` tepat domain FE produksi (HTTPS, tanpa wildcard).
    - `COOKIE_SECURE=true`; `COOKIE_SAME_SITE` sesuai topologi domain (lihat OD-05 di `decisions.md`).
    - `DATABASE_URL` memakai role owner/`BYPASSRLS` (Supabase `postgres`) karena RLS tanpa policy; role non-owner membaca 0 baris senyap. Pertimbangkan `sslmode=verify-full` bila CA tersedia.
-   - `TRUSTED_PROXIES` diisi CIDR reverse proxy/load balancer jika ada; jika tidak, biarkan kosong.
+   - `TRUSTED_PROXIES`: di Vercel isi `vercel`; di belakang reverse proxy/load balancer sendiri isi CIDR proxy itu; direct/tanpa proxy biarkan kosong. Jangan pernah `0.0.0.0/0`/`::/0` (ditolak config).
 2. **Database**
    - Migrasi `000001_init_schema.up.sql` sukses; ekstensi `pgcrypto` & `btree_gist` aktif.
    - Di Supabase: RLS aktif di semua tabel publik, tanpa grant `anon`/`authenticated`, Security Advisors bersih.

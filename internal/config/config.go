@@ -55,10 +55,13 @@ type Config struct {
 	RateLimitSlotsPerMin   int
 	RateLimitTicketPerMin  int
 	TrustedProxies         []netip.Prefix
-	LogLevel               string
-	DBMaxConns             int32
-	GoogleClientID         string
-	GoogleClientSecret     string
+	// TrustedProxyVercel: TRUSTED_PROXIES memuat token "vercel" (opt-in
+	// hanya untuk deployment Vercel, lihat middleware.ProxyTrust).
+	TrustedProxyVercel bool
+	LogLevel           string
+	DBMaxConns         int32
+	GoogleClientID     string
+	GoogleClientSecret string
 }
 
 // Load membaca environment variable (plus .env untuk non-produksi) lalu memvalidasinya.
@@ -196,7 +199,7 @@ func FromLookup(lookup func(string) string) (Config, error) {
 		return Config{}, err
 	}
 
-	cfg.TrustedProxies, err = parseTrustedProxies(get("TRUSTED_PROXIES"))
+	cfg.TrustedProxies, cfg.TrustedProxyVercel, err = parseTrustedProxies(get("TRUSTED_PROXIES"))
 	if err != nil {
 		return Config{}, err
 	}
@@ -339,24 +342,37 @@ func parseAllowedOrigins(raw string, requireHTTPS bool) ([]string, error) {
 	return origins, nil
 }
 
-func parseTrustedProxies(raw string) ([]netip.Prefix, error) {
+// parseTrustedProxies membaca TRUSTED_PROXIES: daftar CIDR reverse proxy
+// milik sendiri, plus token khusus "vercel" untuk deployment Vercel yang
+// menimpa header forwarded dengan IP klien (CIDR edge Vercel tidak stabil
+// untuk didaftar). CIDR /0 ditolak: percaya semua proxy sama dengan percaya
+// X-Forwarded-For mentah dari siapa pun. Kosong = pakai RemoteAddr.
+func parseTrustedProxies(raw string) ([]netip.Prefix, bool, error) {
 	if raw == "" {
-		return nil, nil
+		return nil, false, nil
 	}
 	parts := strings.Split(raw, ",")
 	prefixes := make([]netip.Prefix, 0, len(parts))
+	vercel := false
 	for _, part := range parts {
 		value := strings.TrimSpace(part)
 		if value == "" {
 			continue
 		}
+		if strings.EqualFold(value, "vercel") {
+			vercel = true
+			continue
+		}
 		prefix, err := netip.ParsePrefix(value)
 		if err != nil {
-			return nil, fmt.Errorf("TRUSTED_PROXIES contains invalid CIDR: %q", value)
+			return nil, false, fmt.Errorf("TRUSTED_PROXIES contains invalid CIDR: %q", value)
 		}
-		prefixes = append(prefixes, prefix)
+		if prefix.Bits() == 0 {
+			return nil, false, fmt.Errorf("TRUSTED_PROXIES must not trust all proxies: %q", value)
+		}
+		prefixes = append(prefixes, prefix.Masked())
 	}
-	return prefixes, nil
+	return prefixes, vercel, nil
 }
 
 // isLoopbackHost melaporkan apakah hostname adalah loopback: localhost,

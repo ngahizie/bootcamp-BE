@@ -1,7 +1,9 @@
 package handler
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -132,5 +134,38 @@ func TestLogout_ExpiresCookie(t *testing.T) {
 	cookie := rec.Header().Get("Set-Cookie")
 	if !strings.Contains(cookie, "admin_session=;") || !strings.Contains(cookie, "Max-Age=0") {
 		t.Errorf("cookie logout harus meng-expire sesi: %q", cookie)
+	}
+}
+
+// TestLogin_InternalErrorAndLogDoNotLeak membuktikan docs/security.md §9.5:
+// error 500 tidak memuat SQL/path/stack, dan log login gagal tidak memuat
+// password/email (OWASP A09/A10).
+func TestLogin_InternalErrorAndLogDoNotLeak(t *testing.T) {
+	internal := errors.New("pq: SELECT password_hash FROM users; /home/app/internal/service/auth.go:42 goroutine 1 [running]")
+	rec := httptest.NewRecorder()
+	newTestAuthHandler(fakeAuthService{loginErr: internal}).Login(rec,
+		newLoginRequest(`{"email":"owner@pangkasrapi.test","password":"demo12345"}`))
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", rec.Code)
+	}
+	for _, leaked := range []string{"pq:", "SELECT", "password_hash", "/home/app", "goroutine", "demo12345"} {
+		if strings.Contains(rec.Body.String(), leaked) {
+			t.Errorf("body 500 membocorkan %q: %s", leaked, rec.Body.String())
+		}
+	}
+
+	var buf bytes.Buffer
+	handler := NewAuthHandler(fakeAuthService{loginErr: domain.ErrInvalidCredentials},
+		config.Config{CookieSecure: true, CookieSameSite: "Lax"},
+		slog.New(slog.NewJSONHandler(&buf, nil)))
+	rec = httptest.NewRecorder()
+	handler.Login(rec, newLoginRequest(`{"email":"owner@pangkasrapi.test","password":"password-rahasia"}`))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("login gagal status = %d, want 401", rec.Code)
+	}
+	for _, leaked := range []string{"password-rahasia", "owner@pangkasrapi.test"} {
+		if strings.Contains(buf.String(), leaked) {
+			t.Errorf("log login gagal membocorkan %q: %s", leaked, buf.String())
+		}
 	}
 }
