@@ -206,7 +206,7 @@ func (r *BusinessRepository) ListDirectory(
 ) ([]domain.DirectoryBusiness, error) {
 	rows, err := r.pool.Query(ctx, `
 		SELECT id::text, slug, nama_usaha, deskripsi, alamat, area, category,
-		       rating::float8, starting_price, image_url, lat, lng
+		       rating::float8, starting_price, foto_utama AS image_url, lat, lng
 		FROM businesses
 		WHERE ($1 = ''
 		       OR strpos(lower(nama_usaha), lower($1)) > 0

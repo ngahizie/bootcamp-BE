@@ -218,7 +218,7 @@ Semua env dibaca & divalidasi di `internal/config` saat startup; aplikasi gagal 
 | `PORT` | platform | — | Port dari platform hosting (Vercel/Railway); bila terisi, menang atas `APP_PORT` |
 | `APP_PORT` | tidak | `8080` | Port HTTP lokal/Docker bila `PORT` tidak terisi |
 | `APP_TIMEZONE` | tidak | `Asia/Jakarta` | Fallback timezone; lokasi IANA valid |
-| `DATABASE_URL` | ya | — | DSN PostgreSQL (`postgres://...`), app role non-superuser |
+| `DATABASE_URL` | ya | — | DSN PostgreSQL (`postgres://...`), role owner/`BYPASSRLS` (Supabase `postgres`) karena RLS tanpa policy |
 | `TEST_DATABASE_URL` | tes | — | DSN DB tes terpisah; wajib untuk integration test |
 | `JWT_SECRET` | ya | — | ≥ 32 byte acak; **wajib gagal startup jika kurang/default di production** |
 | `JWT_EXPIRES_HOURS` | tidak | `24` | Masa berlaku token admin (1..168) |

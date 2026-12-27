@@ -262,3 +262,109 @@ func TestMigration001_DownRemovesTables(t *testing.T) {
 		}
 	}
 }
+
+// TestMigrationNormalization_UpDownUp membuktikan issue #40 sekaligus
+// transisi database versi 4: baseline main 000001+000002+000004 diterapkan
+// dulu (tanpa 000003), lalu 000005-000008 menyusul lurus, backfill
+// image_url kosong/spasi, constraint negatif, lalu siklus down
+// (000008..000004) dan up lagi dalam schema uji terpisah.
+func TestMigrationNormalization_UpDownUp(t *testing.T) {
+	ups := []string{
+		migUp,
+		"../../migrations/000002_business_directory.up.sql",
+		"../../migrations/000004_customers.up.sql",
+		"../../migrations/000005_business_photos_breaks_status_and_duration.up.sql",
+		"../../migrations/000006_db_triggers_constraints_and_rls.up.sql",
+		"../../migrations/000007_customers_hardening.up.sql",
+		"../../migrations/000008_business_categories_and_directory_normalization.up.sql",
+	}
+	downs := []string{
+		"../../migrations/000008_business_categories_and_directory_normalization.down.sql",
+		"../../migrations/000007_customers_hardening.down.sql",
+		"../../migrations/000006_db_triggers_constraints_and_rls.down.sql",
+		"../../migrations/000005_business_photos_breaks_status_and_duration.down.sql",
+		"../../migrations/000004_customers.down.sql",
+	}
+	// Baseline main versi 4 dulu (000001+000002+000004), seed image_url
+	// kosong/spasi/valid, baru 000005-000008 menyusul.
+	tx := openMigrationTx(t, ups[0], ups[1], ups[2])
+	ctx := context.Background()
+	execOK(t, tx, `
+		INSERT INTO businesses (id, slug, nama_usaha, alamat, no_wa, jam_buka, jam_tutup,
+			jam_istirahat_mulai, jam_istirahat_selesai, image_url)
+		VALUES
+			($1, 'biz-a', 'Biz A', 'Alamat A', '6281234567890', '09:00', '20:00', '12:00', '13:00', ''),
+			($2, 'biz-b', 'Biz B', 'Alamat B', '6281234567891', '09:00', '20:00', '12:00', '13:00', '   ')
+	`, bizAID, bizBID)
+	execOK(t, tx, `
+		INSERT INTO services (id, business_id, nama_layanan, harga, durasi_menit)
+		VALUES
+			($1, $2, 'Potong Rambut', 35000, 30),
+			($3, $4, 'Cukur Jenggot', 25000, 30)
+	`, svcAID, bizAID, svcBID, bizBID)
+	for _, path := range ups[3:] {
+		execSQLFile(t, tx, path)
+	}
+	// Backfill: kosong/spasi menjadi NULL, bukan gagal CHECK 23514.
+	var fotoNull int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM businesses WHERE foto_utama IS NULL`).Scan(&fotoNull); err != nil || fotoNull != 2 {
+		t.Fatalf("foto_utama NULL setelah backfill = %d, err %v; want 2", fotoNull, err)
+	}
+
+	// Seed kategori baku + FK menolak kategori bebas.
+	var categories int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM business_categories`).Scan(&categories); err != nil || categories != 3 {
+		t.Fatalf("business_categories = %d, err %v; want 3", categories, err)
+	}
+	execOK(t, tx, `UPDATE businesses SET category = 'health', foto_utama = 'https://img.example/a.jpg' WHERE id = $1`, bizAID)
+	expectSQLState(t, tx, "23503", `UPDATE businesses SET category = 'kategori-ngawur' WHERE id = $1`, bizAID)
+
+	// Foto maks urutan 6 dan unik per usaha.
+	execOK(t, tx, `INSERT INTO business_photos (business_id, url, sort_order) VALUES ($1, 'https://img.example/1.jpg', 1)`, bizAID)
+	expectSQLState(t, tx, "23514", `INSERT INTO business_photos (business_id, url, sort_order) VALUES ($1, 'https://img.example/7.jpg', 7)`, bizAID)
+	expectSQLState(t, tx, "23505", `INSERT INTO business_photos (business_id, url, sort_order) VALUES ($1, 'https://img.example/dup.jpg', 1)`, bizAID)
+
+	// Jeda tambahan tidak boleh tumpang tindih pada usaha yang sama.
+	execOK(t, tx, `INSERT INTO business_break_windows (business_id, jam_mulai, jam_selesai) VALUES ($1, '15:00', '15:30')`, bizAID)
+	expectSQLState(t, tx, "23P01", `INSERT INTO business_break_windows (business_id, jam_mulai, jam_selesai) VALUES ($1, '15:15', '15:45')`, bizAID)
+	execOK(t, tx, `INSERT INTO business_break_windows (business_id, jam_mulai, jam_selesai) VALUES ($1, '15:15', '15:45')`, bizBID)
+
+	// Durasi fleksibel 13 menit diterima, 0 ditolak.
+	execOK(t, tx, `INSERT INTO services (business_id, nama_layanan, harga, durasi_menit) VALUES ($1, 'Express', 10000, 13)`, bizAID)
+	expectSQLState(t, tx, "23514", `INSERT INTO services (business_id, nama_layanan, harga, durasi_menit) VALUES ($1, 'Nol', 10000, 0)`, bizAID)
+
+	// Status open tidak boleh membawa tanggal tutup.
+	expectSQLState(t, tx, "23514", `UPDATE businesses SET tutup_sampai_tanggal = '2026-12-31' WHERE id = $1`, bizAID)
+	execOK(t, tx, `UPDATE businesses SET status_toko = 'closed', tutup_sampai_tanggal = '2026-12-31' WHERE id = $1`, bizAID)
+
+	// Customers main (000004): local wajib password, telepon opsional;
+	// google wajib google_sub; avatar_url dari 000007 tersedia.
+	execOK(t, tx, `INSERT INTO customers (nama, email, telepon, password_hash) VALUES ('Budi Santoso', 'budi@example.com', '6281234567890', 'hash')`)
+	execOK(t, tx, `INSERT INTO customers (nama, email, provider, google_sub, avatar_url) VALUES ('Siti Aminah', 'siti@example.com', 'google', 'sub-123', 'https://img.example/avatar.jpg')`)
+	execOK(t, tx, `INSERT INTO customers (nama, email, password_hash) VALUES ('Tanpa Telepon', 'x@example.com', 'hash')`)
+	expectSQLState(t, tx, "23514", `INSERT INTO customers (nama, email, provider) VALUES ('Tanpa Sub', 'y@example.com', 'google')`)
+	expectSQLState(t, tx, "23514", `INSERT INTO customers (nama, email) VALUES ('Tanpa Password', 'z@example.com')`)
+
+	// Trigger updated_at + RLS aktif di semua tabel.
+	var rlsCount int
+	if err := tx.QueryRow(ctx, `
+		SELECT count(*) FROM pg_class c
+		JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE n.nspname = current_schema() AND c.relrowsecurity`).Scan(&rlsCount); err != nil || rlsCount != 10 {
+		t.Fatalf("tabel RLS = %d, err %v; want 10", rlsCount, err)
+	}
+
+	// Down 000008..000004 lalu up lagi harus bersih. Layanan 13 menit
+	// dihapus dulu karena down 000005 memulihkan kelipatan 5.
+	execOK(t, tx, `DELETE FROM services WHERE durasi_menit = 13`)
+	for _, path := range downs {
+		execSQLFile(t, tx, path)
+	}
+	// Up ulang dari 000004 (downs ikut menurunkan customers).
+	for _, path := range ups[2:] {
+		execSQLFile(t, tx, path)
+	}
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM business_categories`).Scan(&categories); err != nil || categories != 3 {
+		t.Fatalf("setelah up ulang business_categories = %d, err %v; want 3", categories, err)
+	}
+}

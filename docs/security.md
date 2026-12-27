@@ -71,8 +71,8 @@ Referensi standar terbaru yang dirujuk (dicek 23 Desember 2026):
   - `GET /businesses/:slug` hanya layanan aktif + data publik yang memang ditampilkan.
   - `GET /bookings/:kode_booking` hanya ringkasan tiket + WA masked; kode acak 6 char dari 32 alfabet (≈ 1 miliar kombinasi) + rate limit.
 - Uji negatif wajib: buat 2 tenant + admin masing-masing; setiap endpoint admin diuji dengan token tenant B untuk resource tenant A → 404/tidak berubah.
-- **RLS PostgreSQL** belum dipakai di MVP (OD-03); role aplikasi tetap non-superuser tanpa hak DDL. RLS dapat ditambahkan sebagai defense-in-depth di fase hardening jika diputuskan.
-- **Catatan OWASP Multi-Tenant:** `business_id` dari JWT adalah identitas server-verified (ditandatangani); jangan pernah menerima tenant dari header/query mentah. Jika kelak memakai RLS, gunakan `SET LOCAL` dalam transaksi dan role non-`BYPASSRLS`.
+- **RLS PostgreSQL** aktif tanpa policy di semua tabel (OD-03 selesai, issue #40) sebagai deny-all untuk role Supabase `anon`/`authenticated`. Konsekuensinya backend wajib memakai role owner/`BYPASSRLS` (Supabase `postgres`); role non-owner tanpa policy membaca 0 baris secara senyap. Isolasi tenant tetap ditegakkan query + tes IDOR di aplikasi.
+- **Catatan OWASP Multi-Tenant:** `business_id` dari JWT adalah identitas server-verified (ditandatangani); jangan pernah menerima tenant dari header/query mentah. Bila kelak ingin role least-privilege non-`BYPASSRLS`, tambahkan policy RLS eksplisit per tabel lebih dulu (mis. `SET LOCAL` tenant dalam transaksi), jangan hanya mengganti role runtime.
 
 ## 5. Validasi Input & Anti-Injection
 
@@ -183,8 +183,8 @@ Referensi standar terbaru yang dirujuk (dicek 23 Desember 2026):
 - Perintah wajib CI/pre-release: `go vet ./...`, `go test -race -p 1 ./...`, `go build ./cmd/api`, `govulncheck ./...`, `go mod verify`, secret scan (gitleaks/trufflehog) jika tersedia.
 - `.env`, `.env.*` (kecuali `.env.example`), `bin/`, `tmp/`, backup/dump masuk `.gitignore`.
 - PostgreSQL:
-  - role aplikasi `app_runtime`: hanya `CONNECT`, `USAGE` schema, `SELECT/INSERT/UPDATE/DELETE` tabel yang perlu; bukan superuser, bukan pemilik schema, tanpa `CREATE`/DDL.
-  - role migrasi terpisah untuk DDL.
+  - role runtime backend wajib owner/`BYPASSRLS` (Supabase `postgres` lewat pooler) karena RLS tanpa policy; role DML-only non-owner (`app_runtime`) akan membaca 0 baris secara senyap dan tidak boleh dipakai sebelum policy eksplisit ada.
+  - migrasi memakai DSN session pooler/direct (5432) role yang sama; jangan commit DSN berpassword.
   - koneksi pakai TLS di produksi bila penyedia mendukung (`sslmode=require`); jangan commit DSN berpassword.
 - Docker: multi-stage build, binary statically-linked/secukupnya, user non-root, `tzdata` tersedia (`import _ "time/tzdata"`), jangan jalankan sebagai root, expose hanya port API di belakang TLS/reverse proxy.
 
