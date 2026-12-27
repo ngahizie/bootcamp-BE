@@ -70,3 +70,19 @@ func TestGeneratorInterface(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestIsValid(t *testing.T) {
+	for _, code := range []string{"INV-7K4M92", "INV-2AAAAB", "INV-2AAAAP", "INV-2AAAAU", "INV-9ZZZZZ"} {
+		if !IsValid(code) {
+			t.Errorf("IsValid(%q) = false, want true", code)
+		}
+	}
+	for _, code := range []string{
+		"", "INV-7K4M9", "INV-7K4M920", "inv-7k4m92", "7K4M92", "INV-7K4M90",
+		"INV-7K4M91", "INV-7K4M9I", "INV-7K4M9L", "INV-7K4M9O", "INV-7K4M9-", " INV-7K4M92",
+	} {
+		if IsValid(code) {
+			t.Errorf("IsValid(%q) = true, want false", code)
+		}
+	}
+}

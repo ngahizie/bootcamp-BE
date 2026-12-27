@@ -7,6 +7,7 @@ import (
 	"runtime/debug"
 
 	"github.com/ngahizie/bootcamp-be/internal/pkg/apiresponse"
+	"github.com/ngahizie/bootcamp-be/internal/pkg/redact"
 	"github.com/ngahizie/bootcamp-be/internal/pkg/reqctx"
 )
 
@@ -28,7 +29,7 @@ func Recovery(logger *slog.Logger) func(http.Handler) http.Handler {
 				logger.ErrorContext(r.Context(), "panic recovered",
 					slog.String("request_id", requestID),
 					slog.String("method", r.Method),
-					slog.String("path", r.URL.Path),
+					slog.String("path", redact.Path(r.URL.Path)),
 					slog.String("panic", fmt.Sprint(recovered)),
 					slog.String("stack", string(debug.Stack())),
 				)

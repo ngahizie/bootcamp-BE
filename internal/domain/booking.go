@@ -83,6 +83,25 @@ type BookingSummary struct {
 	Batal          int
 }
 
+// PublicBusinessInfo adalah field usaha yang boleh tampil di tiket publik
+// (api-contract.md §2.5). Sengaja tidak memuat pengaturan jam/libur, nomor
+// WA usaha, atau data admin lain.
+type PublicBusinessInfo struct {
+	Slug      string
+	NamaUsaha string
+	Alamat    string
+	LinkGmaps *string
+}
+
+// BookingTicket adalah data tiket publik: booking beserta layanan saat ini,
+// informasi usaha publik, dan estimasi antrean 1-based. EstimasiAntreanKe
+// nil untuk status terminal (selesai/batal).
+type BookingTicket struct {
+	Booking           Booking
+	Business          PublicBusinessInfo
+	EstimasiAntreanKe *int
+}
+
 // Slot adalah satu kandidat jam booking dalam format "HH:MM" jam dinding
 // zona waktu usaha, sesuai kontrak API §2.3. Rentangnya half-open
 // [JamMulai, JamSelesai).

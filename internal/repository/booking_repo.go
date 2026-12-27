@@ -328,6 +328,55 @@ func bookingConstraintValidation(err error) error {
 	}}
 }
 
+// GetTicketByKodeBooking mengambil tiket publik berdasarkan kode booking:
+// booking + layanan + field usaha publik + estimasi antrean 1-based.
+// Estimasi hanya untuk status aktif (menunggu/sedang_dilayani) dan dihitung
+// dari posisi booking aktif lain pada usaha & tanggal yang sama dengan urutan
+// (jam_mulai, created_at, id) ASC; status terminal (selesai/batal) nil.
+// Kode yang tidak ada menghasilkan domain.ErrNotFound.
+func (r *BookingRepository) GetTicketByKodeBooking(
+	ctx context.Context, kode string,
+) (domain.BookingTicket, error) {
+	var ticket domain.BookingTicket
+	var status, source string
+	var estimasi *int
+	err := r.pool.QueryRow(ctx, `
+		SELECT `+bookingColumns+`,
+		       bu.slug, bu.nama_usaha, bu.alamat, bu.link_gmaps,
+		       CASE WHEN b.status IN ('menunggu', 'sedang_dilayani') THEN (
+		           SELECT count(*) + 1
+		           FROM bookings b2
+		           WHERE b2.business_id = b.business_id
+		             AND b2.tanggal = b.tanggal
+		             AND b2.status IN ('menunggu', 'sedang_dilayani')
+		             AND (b2.jam_mulai, b2.created_at, b2.id) < (b.jam_mulai, b.created_at, b.id)
+		       ) ELSE NULL END
+		FROM bookings b
+		JOIN services s ON s.id = b.service_id AND s.business_id = b.business_id
+		JOIN businesses bu ON bu.id = b.business_id
+		WHERE b.kode_booking = $1`, kode).Scan(
+		&ticket.Booking.ID, &ticket.Booking.BusinessID, &ticket.Booking.ServiceID, &ticket.Booking.KodeBooking,
+		&ticket.Booking.NamaPelanggan, &ticket.Booking.NoWA, &ticket.Booking.Catatan, &ticket.Booking.Tanggal,
+		&ticket.Booking.JamMulai, &ticket.Booking.JamSelesai, &status, &source,
+		&ticket.Booking.CreatedAt, &ticket.Booking.UpdatedAt,
+		&ticket.Booking.Service.ID, &ticket.Booking.Service.BusinessID, &ticket.Booking.Service.NamaLayanan,
+		&ticket.Booking.Service.Harga, &ticket.Booking.Service.DurasiMenit, &ticket.Booking.Service.IsActive,
+		&ticket.Booking.Service.CreatedAt, &ticket.Booking.Service.UpdatedAt,
+		&ticket.Business.Slug, &ticket.Business.NamaUsaha, &ticket.Business.Alamat, &ticket.Business.LinkGmaps,
+		&estimasi,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.BookingTicket{}, domain.ErrNotFound
+	}
+	if err != nil {
+		return domain.BookingTicket{}, fmt.Errorf("get ticket by kode booking: %w", err)
+	}
+	ticket.Booking.Status = domain.BookingStatus(status)
+	ticket.Booking.Sumber = domain.BookingSource(source)
+	ticket.EstimasiAntreanKe = estimasi
+	return ticket, nil
+}
+
 // UpdateStatus mengubah status satu booking tenant businessID dalam
 // transaksi row lock (docs/database.md §6.1). validate dipanggil service
 // untuk menegakkan state machine atas status terkini di bawah lock,

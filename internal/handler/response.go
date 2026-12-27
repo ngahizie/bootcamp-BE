@@ -7,6 +7,7 @@ import (
 
 	"github.com/ngahizie/bootcamp-be/internal/domain"
 	"github.com/ngahizie/bootcamp-be/internal/pkg/apiresponse"
+	"github.com/ngahizie/bootcamp-be/internal/pkg/redact"
 	"github.com/ngahizie/bootcamp-be/internal/pkg/reqctx"
 )
 
@@ -66,7 +67,7 @@ func writeServiceError(w http.ResponseWriter, r *http.Request, logger *slog.Logg
 		logger.ErrorContext(r.Context(), "request failed",
 			slog.String("request_id", reqctx.RequestID(r.Context())),
 			slog.String("method", r.Method),
-			slog.String("path", r.URL.Path),
+			slog.String("path", redact.Path(r.URL.Path)),
 			slog.String("error", err.Error()),
 		)
 		WriteError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Terjadi kesalahan pada server", map[string]any{
