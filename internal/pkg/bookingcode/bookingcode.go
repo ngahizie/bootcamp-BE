@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"io"
+	"regexp"
 )
 
 const alphabet = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
@@ -12,6 +13,17 @@ const prefix = "INV-"
 const codeLength = 6
 
 var sampleLimit = int64(256 - (256 % int64(len(alphabet))))
+
+// validCodePattern adalah format final kode booking: prefix INV- diikuti 6
+// karakter alfabet (tanpa 0/1/I/L/O). Alfabet sumber memuat U, sehingga
+// rentang akhirnya P-Z.
+var validCodePattern = regexp.MustCompile(`^INV-[2-9A-HJKMNP-Z]{6}$`)
+
+// IsValid melaporkan apakah sebuah string cocok dengan format kode booking.
+// Dipakai validasi parameter URL tiket publik sebelum query database.
+func IsValid(code string) bool {
+	return validCodePattern.MatchString(code)
+}
 
 // Generator menghasilkan kode booking baru.
 type Generator interface {

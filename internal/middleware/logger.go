@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ngahizie/bootcamp-be/internal/pkg/redact"
 	"github.com/ngahizie/bootcamp-be/internal/pkg/reqctx"
 )
 
@@ -53,7 +54,7 @@ func RequestLogger(logger *slog.Logger) func(http.Handler) http.Handler {
 			logger.LogAttrs(r.Context(), slog.LevelInfo, "http_request",
 				slog.String("request_id", reqctx.RequestID(r.Context())),
 				slog.String("method", r.Method),
-				slog.String("path", r.URL.Path),
+				slog.String("path", redact.Path(r.URL.Path)),
 				slog.Int("status", recorder.status),
 				slog.Int("bytes", recorder.bytes),
 				slog.Int64("duration_ms", time.Since(start).Milliseconds()),

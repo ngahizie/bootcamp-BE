@@ -99,3 +99,46 @@ func TestRecovery_ReturnsGeneric500AndLogsPanic(t *testing.T) {
 		t.Errorf("log server harus mencatat panic + stack: %s", buf.String())
 	}
 }
+
+func TestRequestLogger_RedactsBookingCodeInPath(t *testing.T) {
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&buf, nil))
+	handler := RequestID(RequestLogger(logger)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})))
+
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/bookings/INV-7K4M92", nil))
+
+	if strings.Contains(buf.String(), "INV-7K4M92") {
+		t.Fatalf("access log membocorkan kode booking: %s", buf.String())
+	}
+	var entry map[string]any
+	if err := json.Unmarshal(buf.Bytes(), &entry); err != nil {
+		t.Fatalf("log bukan JSON valid: %v (%s)", err, buf.String())
+	}
+	if entry["path"] != "/api/v1/bookings/[REDACTED]" {
+		t.Errorf("path log = %v, want /api/v1/bookings/[REDACTED]", entry["path"])
+	}
+}
+
+func TestRecovery_RedactsBookingCodeInPath(t *testing.T) {
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&buf, nil))
+	handler := RequestID(Recovery(logger)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		panic("boom")
+	})))
+
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/bookings/INV-7K4M92", nil))
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", rec.Code)
+	}
+	if strings.Contains(buf.String(), "INV-7K4M92") {
+		t.Fatalf("log panic membocorkan kode booking: %s", buf.String())
+	}
+	if !strings.Contains(buf.String(), "/api/v1/bookings/[REDACTED]") {
+		t.Errorf("log panic harus memuat path teredaksi: %s", buf.String())
+	}
+}

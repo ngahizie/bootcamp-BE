@@ -75,6 +75,8 @@ func New(deps Dependencies) http.Handler {
 		)
 		adminBookingHandler := handler.NewAdminBookingHandler(bookingService, deps.Logger)
 		publicBookingHandler := handler.NewPublicBookingHandler(businessService, bookingService, deps.Logger)
+		ticketService := service.NewTicketService(repository.NewBookingRepository(deps.Pool))
+		ticketHandler := handler.NewTicketHandler(ticketService, deps.Logger)
 
 		// Profil usaha publik: tanpa auth, hanya layanan aktif.
 		r.Get("/api/v1/businesses/{slug}", publicHandler.GetBusinessProfile)
@@ -84,6 +86,10 @@ func New(deps Dependencies) http.Handler {
 		// Booking online publik atomik, rate limit per IP (issue #13).
 		r.With(middleware.RateLimit(deps.Config.RateLimitBookingPerMin, deps.Config.TrustedProxies)).
 			Post("/api/v1/bookings", publicBookingHandler.CreateBooking)
+		// Tiket & status antrean publik berdasarkan kode booking (capability
+		// token), rate limit per IP (issue #13).
+		r.With(middleware.RateLimit(deps.Config.RateLimitTicketPerMin, deps.Config.TrustedProxies)).
+			Get("/api/v1/bookings/{kode_booking}", ticketHandler.GetTicket)
 
 		r.Route("/api/v1/auth", func(r chi.Router) {
 			r.With(middleware.LoginRateLimit(deps.Config.RateLimitLoginPerMin, deps.Config.TrustedProxies)).
