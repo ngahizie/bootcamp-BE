@@ -132,13 +132,21 @@ func FormatMinutes(minutes int) string {
 // (issue #28). Sengaja tanpa no_wa/catatan agar response riwayat tidak
 // membawa PII yang tidak dibutuhkan tab Aktivitas.
 type CustomerBooking struct {
-	ID          string
-	KodeBooking string
-	NamaUsaha   string
-	NamaLayanan string
-	Status      BookingStatus
-	Tanggal     string
-	JamMulai    string
-	JamSelesai  string
-	CreatedAt   time.Time
+	ID           string
+	KodeBooking  string
+	BusinessSlug string
+	NamaUsaha    string
+	NamaLayanan  string
+	Status       BookingStatus
+	Tanggal      string
+	JamMulai     string
+	JamSelesai   string
+	// BookingMode, JumlahTamu, ExpiresAt, dan CancelReason belum punya
+	// kolom di skema bookings saat ini (issue #49); nil berarti belum
+	// tersedia dan diteruskan ke API sebagai null, bukan nilai karangan.
+	BookingMode  *string
+	JumlahTamu   *int
+	ExpiresAt    *time.Time
+	CancelReason *string
+	CreatedAt    time.Time
 }

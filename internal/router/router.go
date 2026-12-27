@@ -91,7 +91,7 @@ func New(deps Dependencies) http.Handler {
 			nil,
 		)
 		adminBookingHandler := handler.NewAdminBookingHandler(bookingService, deps.Logger)
-		publicBookingHandler := handler.NewPublicBookingHandler(businessService, bookingService, deps.Logger)
+		publicBookingHandler := handler.NewPublicBookingHandler(businessService, bookingService, customerService, deps.Logger)
 		ticketService := service.NewTicketService(repository.NewBookingRepository(deps.Pool))
 		ticketHandler := handler.NewTicketHandler(ticketService, deps.Logger)
 		directoryService := service.NewDirectoryService(businessRepository)

@@ -30,15 +30,30 @@ type fakePublicBookingCreator struct {
 	booking       domain.Booking
 	err           error
 	gotBusinessID string
+	gotCustomerID *string
 	gotInput      service.CreateBookingInput
 }
 
 func (f *fakePublicBookingCreator) CreateOnlineBooking(
-	_ context.Context, businessID string, input service.CreateBookingInput,
+	_ context.Context, businessID string, customerID *string, input service.CreateBookingInput,
 ) (domain.Booking, error) {
 	f.gotBusinessID = businessID
+	f.gotCustomerID = customerID
 	f.gotInput = input
 	return f.booking, f.err
+}
+
+type fakePublicBookingCustomerVerifier struct {
+	identity service.CustomerIdentity
+	err      error
+	gotToken string
+}
+
+func (f *fakePublicBookingCustomerVerifier) VerifyCustomerToken(
+	token string,
+) (service.CustomerIdentity, error) {
+	f.gotToken = token
+	return f.identity, f.err
 }
 
 func publicBookingRequest(body string) *http.Request {
@@ -67,7 +82,7 @@ func TestPublicBookingHandler_CreateBooking(t *testing.T) {
 		ID: "22222222-2222-2222-2222-222222222222", NamaUsaha: "Pangkas Rapi Studio",
 	}}
 	creator := &fakePublicBookingCreator{booking: testPublicBooking()}
-	handler := NewPublicBookingHandler(lookup, creator, slog.New(slog.NewJSONHandler(io.Discard, nil)))
+	handler := NewPublicBookingHandler(lookup, creator, nil, slog.New(slog.NewJSONHandler(io.Discard, nil)))
 
 	rec := httptest.NewRecorder()
 	handler.CreateBooking(rec, publicBookingRequest(`{
@@ -99,6 +114,9 @@ func TestPublicBookingHandler_CreateBooking(t *testing.T) {
 	if creator.gotBusinessID != "22222222-2222-2222-2222-222222222222" {
 		t.Errorf("business_id harus dari slug yang di-resolve, got %q", creator.gotBusinessID)
 	}
+	if creator.gotCustomerID != nil {
+		t.Errorf("tanpa cookie customer_id harus nil (tamu), got %v", creator.gotCustomerID)
+	}
 	if creator.gotInput.ServiceID == nil || *creator.gotInput.ServiceID != "44444444-4444-4444-4444-444444444444" ||
 		creator.gotInput.NoWA == nil || *creator.gotInput.NoWA != "0812-3456-7890" {
 		t.Errorf("input service tidak diteruskan apa adanya: %+v", creator.gotInput)
@@ -112,7 +130,7 @@ func TestPublicBookingHandler_ValidationAndErrorMapping(t *testing.T) {
 			ID: "22222222-2222-2222-2222-222222222222", NamaUsaha: "Usaha A",
 		}}
 		creator := &fakePublicBookingCreator{booking: testPublicBooking(), err: creatorErr}
-		return NewPublicBookingHandler(lookup, creator, logger), lookup, creator
+		return NewPublicBookingHandler(lookup, creator, nil, logger), lookup, creator
 	}
 
 	validBody := `{"business_slug":"usaha-a","service_id":"44444444-4444-4444-4444-444444444444",
@@ -188,5 +206,81 @@ func TestPublicBookingHandler_ValidationAndErrorMapping(t *testing.T) {
 	handler.CreateBooking(rec, publicBookingRequest(validBody))
 	if rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), "INV-7K4M92") {
 		t.Errorf("no_wa nil status %d body %s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestPublicBookingHandler_OptionalCustomerSession membuktikan issue #49 di
+// level handler: cookie customer_session valid meneruskan customer_id ke
+// service, sedangkan cookie tidak valid (termasuk token admin yang ditolak
+// verifier typ=customer) tetap booking tamu 201, bukan 401.
+func TestPublicBookingHandler_OptionalCustomerSession(t *testing.T) {
+	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
+	validBody := `{"business_slug":"usaha-a","service_id":"44444444-4444-4444-4444-444444444444",` +
+		`"tanggal":"2026-12-23","jam_mulai":"10:30","nama_pelanggan":"Sari","no_wa":"081234567890"}`
+	customerID := "11111111-1111-4111-8111-111111111111"
+
+	cases := []struct {
+		name         string
+		cookieValue  string
+		verifier     *fakePublicBookingCustomerVerifier
+		wantCustomer *string
+	}{
+		{
+			name:        "sesi pelanggan valid menautkan customer_id",
+			cookieValue: "token-pelanggan-valid",
+			verifier: &fakePublicBookingCustomerVerifier{
+				identity: service.CustomerIdentity{CustomerID: customerID},
+			},
+			wantCustomer: &customerID,
+		},
+		{
+			name:        "cookie tidak valid tetap tamu",
+			cookieValue: "token-ngaco",
+			verifier: &fakePublicBookingCustomerVerifier{
+				err: domain.ErrInvalidCredentials,
+			},
+		},
+		{
+			name:        "token admin di cookie pelanggan tetap tamu",
+			cookieValue: "token-admin",
+			verifier: &fakePublicBookingCustomerVerifier{
+				err: domain.ErrInvalidCredentials,
+			},
+		},
+		{
+			name:     "tanpa cookie tetap tamu",
+			verifier: &fakePublicBookingCustomerVerifier{},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			lookup := &fakePublicBookingBusinessLookup{business: domain.Business{
+				ID: "22222222-2222-2222-2222-222222222222", NamaUsaha: "Usaha A",
+			}}
+			creator := &fakePublicBookingCreator{booking: testPublicBooking()}
+			handler := NewPublicBookingHandler(lookup, creator, tc.verifier, logger)
+			req := publicBookingRequest(validBody)
+			if tc.cookieValue != "" {
+				req.AddCookie(&http.Cookie{
+					Name: service.CustomerSessionCookieName, Value: tc.cookieValue,
+				})
+			}
+			rec := httptest.NewRecorder()
+			handler.CreateBooking(rec, req)
+			if rec.Code != http.StatusCreated {
+				t.Fatalf("status %d body %s, want 201 (bukan 401)", rec.Code, rec.Body.String())
+			}
+			switch {
+			case tc.wantCustomer == nil && creator.gotCustomerID != nil:
+				t.Errorf("customer_id = %v, want nil (tamu)", *creator.gotCustomerID)
+			case tc.wantCustomer != nil && creator.gotCustomerID == nil:
+				t.Error("customer_id nil, want terisi dari sesi")
+			case tc.wantCustomer != nil && *creator.gotCustomerID != *tc.wantCustomer:
+				t.Errorf("customer_id = %q, want %q", *creator.gotCustomerID, *tc.wantCustomer)
+			}
+			if tc.cookieValue != "" && tc.verifier.gotToken != tc.cookieValue {
+				t.Errorf("token cookie diteruskan ke verifier = %q", tc.verifier.gotToken)
+			}
+		})
 	}
 }

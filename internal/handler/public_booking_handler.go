@@ -22,22 +22,57 @@ type PublicBookingBusinessLookup interface {
 // dibutuhkan PublicBookingHandler. Implementasinya BookingService bersama
 // (satu jalur guard/transaksi dengan walk-in admin).
 type PublicBookingCreator interface {
-	CreateOnlineBooking(ctx context.Context, businessID string, input service.CreateBookingInput) (domain.Booking, error)
+	CreateOnlineBooking(ctx context.Context, businessID string, customerID *string, input service.CreateBookingInput) (domain.Booking, error)
 }
 
-// PublicBookingHandler melayani endpoint booking online publik tanpa
-// autentikasi (api-contract.md §2.4).
+// PublicBookingCustomerVerifier adalah kontrak verifikasi sesi pelanggan
+// opsional yang dibutuhkan PublicBookingHandler. Implementasinya
+// CustomerService; token admin ditolak di sana karena tidak membawa klaim
+// typ=customer (issue #49).
+type PublicBookingCustomerVerifier interface {
+	VerifyCustomerToken(token string) (service.CustomerIdentity, error)
+}
+
+// PublicBookingHandler melayani endpoint booking online publik
+// (api-contract.md §2.4). Login pelanggan opsional: sesi valid menautkan
+// booking ke riwayat pelanggan, tanpa sesi booking tetap jalan sebagai tamu.
 type PublicBookingHandler struct {
 	businesses PublicBookingBusinessLookup
 	bookings   PublicBookingCreator
+	customers  PublicBookingCustomerVerifier
 	logger     *slog.Logger
 }
 
-// NewPublicBookingHandler membuat handler booking online publik.
+// NewPublicBookingHandler membuat handler booking online publik. customers
+// boleh nil; booking lalu selalu diperlakukan sebagai tamu.
 func NewPublicBookingHandler(
-	businesses PublicBookingBusinessLookup, bookings PublicBookingCreator, logger *slog.Logger,
+	businesses PublicBookingBusinessLookup, bookings PublicBookingCreator,
+	customers PublicBookingCustomerVerifier, logger *slog.Logger,
 ) *PublicBookingHandler {
-	return &PublicBookingHandler{businesses: businesses, bookings: bookings, logger: logger}
+	return &PublicBookingHandler{
+		businesses: businesses, bookings: bookings,
+		customers: customers, logger: logger,
+	}
+}
+
+// optionalCustomerID membaca cookie customer_session secara opsional
+// (issue #49): cookie absen/kosong/tidak valid (termasuk token admin yang
+// ditaruh di cookie pelanggan) menghasilkan nil alias booking tamu, tidak
+// pernah error 401. Hanya identitas terverifikasi yang dikembalikan.
+func (h *PublicBookingHandler) optionalCustomerID(r *http.Request) *string {
+	if h.customers == nil {
+		return nil
+	}
+	cookie, err := r.Cookie(service.CustomerSessionCookieName)
+	if err != nil || cookie.Value == "" {
+		return nil
+	}
+	identity, err := h.customers.VerifyCustomerToken(cookie.Value)
+	if err != nil || identity.CustomerID == "" {
+		return nil
+	}
+	customerID := identity.CustomerID
+	return &customerID
 }
 
 // createPublicBookingRequest adalah body POST /api/v1/bookings. business_slug
@@ -68,9 +103,11 @@ type createPublicBookingResponse struct {
 	NamaUsaha     string                `json:"nama_usaha"`
 }
 
-// CreateBooking melayani POST /api/v1/bookings: booking online atomik tanpa
-// login. Body wajib JSON ketat maks 1 MB; field tak dikenal (termasuk
-// jam_selesai) ditolak 400 VALIDATION_ERROR.
+// CreateBooking melayani POST /api/v1/bookings: booking online atomik.
+// Login pelanggan opsional lewat cookie customer_session (issue #49); sesi
+// tidak ada/tidak valid tetap booking tamu. Body wajib JSON ketat maks
+// 1 MB; field tak dikenal (termasuk jam_selesai) ditolak 400
+// VALIDATION_ERROR.
 func (h *PublicBookingHandler) CreateBooking(w http.ResponseWriter, r *http.Request) {
 	var request createPublicBookingRequest
 	if err := decodeJSON(w, r, &request); err != nil {
@@ -92,14 +129,15 @@ func (h *PublicBookingHandler) CreateBooking(w http.ResponseWriter, r *http.Requ
 		writeServiceError(w, r, h.logger, err)
 		return
 	}
-	booking, err := h.bookings.CreateOnlineBooking(r.Context(), business.ID, service.CreateBookingInput{
-		ServiceID:     request.ServiceID,
-		Tanggal:       request.Tanggal,
-		JamMulai:      request.JamMulai,
-		NamaPelanggan: request.NamaPelanggan,
-		NoWA:          request.NoWA,
-		Catatan:       request.Catatan,
-	})
+	booking, err := h.bookings.CreateOnlineBooking(
+		r.Context(), business.ID, h.optionalCustomerID(r), service.CreateBookingInput{
+			ServiceID:     request.ServiceID,
+			Tanggal:       request.Tanggal,
+			JamMulai:      request.JamMulai,
+			NamaPelanggan: request.NamaPelanggan,
+			NoWA:          request.NoWA,
+			Catatan:       request.Catatan,
+		})
 	if err != nil {
 		writeServiceError(w, r, h.logger, err)
 		return

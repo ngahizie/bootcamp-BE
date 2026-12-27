@@ -138,10 +138,14 @@ func (r *CustomerRepository) UpdateProfile(ctx context.Context, c domain.Custome
 func (r *CustomerRepository) ListBookingsByCustomerID(
 	ctx context.Context, customerID string, limit, offset int,
 ) ([]domain.CustomerBooking, error) {
+	// booking_mode/jumlah_tamu/expires_at/cancel_reason belum ada sebagai
+	// kolom bookings (issue #49): NULL eksplisit menjaga kontrak API stabil
+	// (field hadir bernilai null) sampai migrasi kolomnya tiba.
 	rows, err := r.pool.Query(ctx, `
-		SELECT b.id::text, b.kode_booking, biz.nama_usaha, s.nama_layanan,
+		SELECT b.id::text, b.kode_booking, biz.slug, biz.nama_usaha, s.nama_layanan,
 		       b.status, b.tanggal::text,
 		       to_char(b.jam_mulai, 'HH24:MI'), to_char(b.jam_selesai, 'HH24:MI'),
+		       NULL::text, NULL::int, NULL::timestamptz, NULL::text,
 		       b.created_at
 		FROM bookings b
 		JOIN businesses biz ON biz.id = b.business_id
@@ -157,8 +161,10 @@ func (r *CustomerRepository) ListBookingsByCustomerID(
 	for rows.Next() {
 		var b domain.CustomerBooking
 		var status string
-		if err := rows.Scan(&b.ID, &b.KodeBooking, &b.NamaUsaha, &b.NamaLayanan,
-			&status, &b.Tanggal, &b.JamMulai, &b.JamSelesai, &b.CreatedAt); err != nil {
+		if err := rows.Scan(&b.ID, &b.KodeBooking, &b.BusinessSlug, &b.NamaUsaha, &b.NamaLayanan,
+			&status, &b.Tanggal, &b.JamMulai, &b.JamSelesai,
+			&b.BookingMode, &b.JumlahTamu, &b.ExpiresAt, &b.CancelReason,
+			&b.CreatedAt); err != nil {
 			return nil, fmt.Errorf("scan customer booking: %w", err)
 		}
 		b.Status = domain.BookingStatus(status)

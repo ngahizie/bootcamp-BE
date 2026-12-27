@@ -161,7 +161,10 @@ func (r *BookingRepository) SummaryByBusinessDate(
 // dan layanan terbaca, agar aturan waktu memakai data terbaru yang sama
 // dengan yang akan ditulis; GenerateCode dipanggil per percobaan insert.
 type CreateBookingParams struct {
-	BusinessID    string
+	BusinessID string
+	// CustomerID opsional: terisi hanya untuk booking online pelanggan
+	// login (issue #49); nil berarti booking tamu/walk-in (NULL).
+	CustomerID    *string
 	ServiceID     string
 	Tanggal       string
 	StartMinutes  int
@@ -211,6 +214,23 @@ func (r *BookingRepository) CreateBooking(
 		}
 		endMinutes := params.StartMinutes + service.DurasiMenit
 
+		// Sesi pelanggan valid tetapi akunnya sudah terhapus tidak boleh
+		// menggagalkan booking: perlakukan sebagai tamu (customer_id NULL).
+		// FOR SHARE menahan penghapusan akun sampai transaksi selesai agar
+		// FK customer_id tidak gagal di tengah jalan.
+		customerID := params.CustomerID
+		if customerID != nil {
+			var existingCustomerID string
+			err := tx.QueryRow(ctx, `
+				SELECT id::text FROM customers WHERE id = $1 FOR SHARE`,
+				*customerID).Scan(&existingCustomerID)
+			if errors.Is(err, pgx.ErrNoRows) {
+				customerID = nil
+			} else if err != nil {
+				return fmt.Errorf("load customer for booking: %w", err)
+			}
+		}
+
 		if _, err := tx.Exec(ctx, `
 			SELECT pg_advisory_xact_lock(
 				hashtextextended($1::text || ':' || $2::text, 0))`,
@@ -257,16 +277,16 @@ func (r *BookingRepository) CreateBooking(
 			booking, err := scanBooking(tx.QueryRow(ctx, `
 				WITH inserted AS (
 					INSERT INTO bookings (
-						business_id, service_id, kode_booking, nama_pelanggan,
+						business_id, customer_id, service_id, kode_booking, nama_pelanggan,
 						no_wa, catatan, tanggal, jam_mulai, jam_selesai, status, sumber)
-					VALUES ($1, $2, $3, $4, $5, $6, $7::date, $8::time, $9::time,
-					        'menunggu', $10)
+					VALUES ($1, $2, $3, $4, $5, $6, $7, $8::date, $9::time, $10::time,
+					        'menunggu', $11)
 					RETURNING *
 				)
 				SELECT `+bookingColumns+`
 				FROM inserted b
 				JOIN services s ON s.id = b.service_id AND s.business_id = b.business_id`,
-				params.BusinessID, params.ServiceID, code, params.NamaPelanggan,
+				params.BusinessID, customerID, params.ServiceID, code, params.NamaPelanggan,
 				params.NoWA, params.Catatan, params.Tanggal,
 				domain.FormatMinutes(params.StartMinutes), domain.FormatMinutes(endMinutes),
 				string(params.Sumber)))
