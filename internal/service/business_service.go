@@ -80,6 +80,18 @@ func (s *BusinessService) GetPublicProfile(ctx context.Context, slug string) (do
 	return business, services, nil
 }
 
+// GetPublicBusinessBySlug mengambil usaha publik berdasarkan slug tanpa
+// memuat daftar layanan. Dipakai booking online untuk me-resolve slug ke
+// business_id sebelum memanggil BookingService bersama; slug kosong atau
+// tidak dikenal menghasilkan domain.ErrNotFound.
+func (s *BusinessService) GetPublicBusinessBySlug(ctx context.Context, slug string) (domain.Business, error) {
+	slug = strings.TrimSpace(slug)
+	if slug == "" {
+		return domain.Business{}, domain.ErrNotFound
+	}
+	return s.businesses.GetBySlug(ctx, slug)
+}
+
 // GetAdminBusiness mengambil pengaturan lengkap usaha milik businessID dari JWT.
 func (s *BusinessService) GetAdminBusiness(ctx context.Context, businessID string) (domain.Business, error) {
 	return s.businesses.GetByID(ctx, businessID)

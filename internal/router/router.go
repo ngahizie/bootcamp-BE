@@ -74,12 +74,16 @@ func New(deps Dependencies) http.Handler {
 			nil,
 		)
 		adminBookingHandler := handler.NewAdminBookingHandler(bookingService, deps.Logger)
+		publicBookingHandler := handler.NewPublicBookingHandler(businessService, bookingService, deps.Logger)
 
 		// Profil usaha publik: tanpa auth, hanya layanan aktif.
 		r.Get("/api/v1/businesses/{slug}", publicHandler.GetBusinessProfile)
 		// Daftar slot kosong publik, rate limit per IP (issue #13).
 		r.With(middleware.RateLimit(deps.Config.RateLimitSlotsPerMin, deps.Config.TrustedProxies)).
 			Get("/api/v1/businesses/{slug}/slots", slotHandler.ListSlots)
+		// Booking online publik atomik, rate limit per IP (issue #13).
+		r.With(middleware.RateLimit(deps.Config.RateLimitBookingPerMin, deps.Config.TrustedProxies)).
+			Post("/api/v1/bookings", publicBookingHandler.CreateBooking)
 
 		r.Route("/api/v1/auth", func(r chi.Router) {
 			r.With(middleware.LoginRateLimit(deps.Config.RateLimitLoginPerMin, deps.Config.TrustedProxies)).

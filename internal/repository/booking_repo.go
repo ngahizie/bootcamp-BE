@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ngahizie/bootcamp-be/internal/database"
@@ -286,6 +287,12 @@ func (r *BookingRepository) CreateBooking(
 				return domain.ErrSlotConflict
 			case database.IsSQLState(err, "23503"):
 				return domain.ErrNotFound
+			case database.IsSQLState(err, "23514"):
+				return bookingConstraintValidation(err)
+			case database.IsSQLState(err, "22001"):
+				return &domain.ValidationError{Details: map[string]string{
+					"booking": "nilai melebihi panjang kolom",
+				}}
 			default:
 				return fmt.Errorf("insert booking: %w", err)
 			}
@@ -296,6 +303,29 @@ func (r *BookingRepository) CreateBooking(
 		return domain.Booking{}, err
 	}
 	return created, nil
+}
+
+// bookingConstraintValidation memetakan pelanggaran CHECK constraint (23514)
+// pada tabel bookings menjadi *domain.ValidationError dengan nama field
+// kontrak API yang aman, bukan error internal 500.
+func bookingConstraintValidation(err error) error {
+	field := "booking"
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		switch pgErr.ConstraintName {
+		case "chk_booking_customer_name":
+			field = "nama_pelanggan"
+		case "chk_booking_note":
+			field = "catatan"
+		case "chk_booking_wa_format", "chk_booking_online_wa":
+			field = "no_wa"
+		case "chk_booking_time":
+			field = "jam_mulai"
+		}
+	}
+	return &domain.ValidationError{Details: map[string]string{
+		field: "nilai tidak memenuhi aturan booking",
+	}}
 }
 
 // UpdateStatus mengubah status satu booking tenant businessID dalam
