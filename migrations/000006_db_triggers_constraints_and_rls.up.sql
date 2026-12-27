@@ -26,6 +26,8 @@ CREATE TRIGGER trg_services_updated_at BEFORE UPDATE ON services
 CREATE TRIGGER trg_bookings_updated_at BEFORE UPDATE ON bookings
     FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 
+-- business_categories belum ada di versi ini (baru 000008); RLS tabel itu
+-- dipasang migrasi 000008 sendiri.
 -- Backend Go satu-satunya akses DB. RLS tanpa policy = deny-all untuk role
 -- Supabase anon/authenticated lewat PostgREST; owner backend tidak terpengaruh.
 -- Blok DO agar aman di PostgreSQL lokal tanpa role Supabase.
@@ -34,7 +36,7 @@ DECLARE
     t TEXT;
 BEGIN
     FOREACH t IN ARRAY ARRAY[
-        'business_categories','businesses','business_weekly_holidays',
+        'businesses','business_weekly_holidays',
         'business_special_holidays','business_photos','business_break_windows',
         'users','customers','services','bookings'
     ] LOOP

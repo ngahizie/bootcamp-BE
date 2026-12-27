@@ -4,7 +4,7 @@ DECLARE
     t TEXT;
 BEGIN
     FOREACH t IN ARRAY ARRAY[
-        'business_categories','businesses','business_weekly_holidays',
+        'businesses','business_weekly_holidays',
         'business_special_holidays','business_photos','business_break_windows',
         'users','customers','services','bookings'
     ] LOOP

@@ -263,29 +263,31 @@ func TestMigration001_DownRemovesTables(t *testing.T) {
 	}
 }
 
-// TestMigrationNormalization_UpDownUp membuktikan issue #40: migrasi
-// 000003-000007 di atas baseline main 000001+000002+000004, backfill
+// TestMigrationNormalization_UpDownUp membuktikan issue #40 sekaligus
+// transisi database versi 4: baseline main 000001+000002+000004 diterapkan
+// dulu (tanpa 000003), lalu 000005-000008 menyusul lurus, backfill
 // image_url kosong/spasi, constraint negatif, lalu siklus down
-// (000007..000003) dan up lagi dalam schema uji terpisah.
+// (000008..000004) dan up lagi dalam schema uji terpisah.
 func TestMigrationNormalization_UpDownUp(t *testing.T) {
 	ups := []string{
 		migUp,
 		"../../migrations/000002_business_directory.up.sql",
-		"../../migrations/000003_business_categories_and_directory_normalization.up.sql",
 		"../../migrations/000004_customers.up.sql",
 		"../../migrations/000005_business_photos_breaks_status_and_duration.up.sql",
 		"../../migrations/000006_db_triggers_constraints_and_rls.up.sql",
 		"../../migrations/000007_customers_hardening.up.sql",
+		"../../migrations/000008_business_categories_and_directory_normalization.up.sql",
 	}
 	downs := []string{
+		"../../migrations/000008_business_categories_and_directory_normalization.down.sql",
 		"../../migrations/000007_customers_hardening.down.sql",
 		"../../migrations/000006_db_triggers_constraints_and_rls.down.sql",
 		"../../migrations/000005_business_photos_breaks_status_and_duration.down.sql",
 		"../../migrations/000004_customers.down.sql",
-		"../../migrations/000003_business_categories_and_directory_normalization.down.sql",
 	}
-	// Baseline main dulu, seed image_url kosong/spasi/valid, baru normalisasi.
-	tx := openMigrationTx(t, ups[0], ups[1])
+	// Baseline main versi 4 dulu (000001+000002+000004), seed image_url
+	// kosong/spasi/valid, baru 000005-000008 menyusul.
+	tx := openMigrationTx(t, ups[0], ups[1], ups[2])
 	ctx := context.Background()
 	execOK(t, tx, `
 		INSERT INTO businesses (id, slug, nama_usaha, alamat, no_wa, jam_buka, jam_tutup,
@@ -300,7 +302,7 @@ func TestMigrationNormalization_UpDownUp(t *testing.T) {
 			($1, $2, 'Potong Rambut', 35000, 30),
 			($3, $4, 'Cukur Jenggot', 25000, 30)
 	`, svcAID, bizAID, svcBID, bizBID)
-	for _, path := range ups[2:] {
+	for _, path := range ups[3:] {
 		execSQLFile(t, tx, path)
 	}
 	// Backfill: kosong/spasi menjadi NULL, bukan gagal CHECK 23514.
@@ -352,12 +354,13 @@ func TestMigrationNormalization_UpDownUp(t *testing.T) {
 		t.Fatalf("tabel RLS = %d, err %v; want 10", rlsCount, err)
 	}
 
-	// Down 000007..000003 lalu up lagi harus bersih. Layanan 13 menit
+	// Down 000008..000004 lalu up lagi harus bersih. Layanan 13 menit
 	// dihapus dulu karena down 000005 memulihkan kelipatan 5.
 	execOK(t, tx, `DELETE FROM services WHERE durasi_menit = 13`)
 	for _, path := range downs {
 		execSQLFile(t, tx, path)
 	}
+	// Up ulang dari 000004 (downs ikut menurunkan customers).
 	for _, path := range ups[2:] {
 		execSQLFile(t, tx, path)
 	}

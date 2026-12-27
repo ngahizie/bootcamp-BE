@@ -128,13 +128,13 @@ Profil dan pengaturan operasional satu UMKM.
 | `jam_istirahat_selesai` | TIME | yes | — | lihat di atas |
 | `enable_staff_selection` | BOOLEAN | no | `FALSE` | MVP hanya `FALSE` (OD-01); disimpan untuk kompatibilitas kontrak |
 | `timezone` | VARCHAR(64) | no | `'Asia/Jakarta'` | IANA timezone; validasi di service |
-| `category` | VARCHAR(50) | yes | — | FK → `business_categories(slug)` (000003, issue #40); hanya `fashion-style`, `health`, `restaurant-cafe` |
+| `category` | VARCHAR(50) | yes | — | FK → `business_categories(slug)` (000008, issue #40); hanya `fashion-style`, `health`, `restaurant-cafe` |
 | `area` | VARCHAR(100) | yes | — | Nama area/wilayah untuk pencarian direktori |
 | `lat` | DOUBLE PRECISION | yes | — | `chk_business_lat`: NULL atau -90..90 |
 | `lng` | DOUBLE PRECISION | yes | — | `chk_business_lng`: NULL atau -180..180; `chk_business_latlng_pair`: `(lat IS NULL) = (lng IS NULL)` (koordinat wajib berpasangan) |
 | `rating` | NUMERIC(2,1) | no | `0` | `chk_business_rating`: 0..5; nilai `0` berarti belum ada rating |
-| `foto_utama` | TEXT | yes | — | Foto utama kanonik (000003 menggantikan `image_url`); API direktori tetap mengembalikan alias `image_url` |
-| `review_count` | INTEGER | no | `0` | CHECK ≥ 0 (000003) |
+| `foto_utama` | TEXT | yes | — | Foto utama kanonik (000008 menggantikan `image_url`); API direktori tetap mengembalikan alias `image_url` |
+| `review_count` | INTEGER | no | `0` | CHECK ≥ 0 (000008) |
 | `status_toko` | VARCHAR(30) | no | `'open'` | `open`/`closing_after_queue`/`closed` (000005) |
 | `tutup_sampai_tanggal` | DATE | yes | — | Wajib NULL saat `status_toko='open'` (000005) |
 | `starting_price` | BIGINT | yes | — | `chk_business_starting_price`: NULL atau ≥ 0 (rupiah) |
@@ -535,15 +535,14 @@ Lingkungan: `psql (PostgreSQL) 18.3`, database tes terpisah `reservasi_umkm_test
 - **OD-04:** Revocation/refresh token admin (saat ini JWT stateless 24 jam di cookie HttpOnly).
 
 
-## 12. Normalisasi Issue #40 (migrasi 000003–000007)
+## 12. Normalisasi Issue #40 (migrasi 000005–000008)
 
-`000002_business_directory` sudah ter-merge lewat PR #32, jadi rancangan
-issue #40 dilanjutkan tanpa menulis ulang migrasi terpakai:
+`000002_business_directory` (PR #32) dan `000004_customers` (PR #36) sudah
+ter-merge dan ter-apply di main tanpa `000003`. Agar database versi 4 bisa
+migrate up lurus tanpa melewatkan versi di bawahnya, normalisasi kategori
+dinomori `000008`, sesudah 000005–000007. Urutan akhir tanpa duplikasi:
+000001, 000002, 000004, 000005, 000006, 000007, 000008.
 
-- `000003_business_categories_and_directory_normalization` — lookup
-  `business_categories` (seed `fashion-style`, `health`, `restaurant-cafe`),
-  FK `businesses.category`, `review_count`, `foto_utama` kanonik
-  (`image_url` di-backfill lalu di-drop; alias API dipertahankan di query).
 - `000004_customers` — sudah ter-merge lewat PR #36 (`customers` local/Google,
   `bookings.customer_id` ON DELETE SET NULL); PR ini tidak mengubahnya.
 - `000005_business_photos_breaks_status_and_duration` — `business_photos`
@@ -553,12 +552,25 @@ issue #40 dilanjutkan tanpa menulis ulang migrasi terpakai:
   Menggantikan migrasi PR #39 (galeri JSONB).
 - `000006_db_triggers_constraints_and_rls` — `users.nama`/`role`/cek email,
   trigger `set_updated_at()` di businesses/users/customers/services/bookings,
-  RLS + `REVOKE ALL FROM anon, authenticated` di seluruh 10 tabel.
+  RLS + `REVOKE ALL FROM anon, authenticated` di 9 tabel yang sudah ada
+  pada versi ini (`business_categories` menyusul di 000008).
   **Preflight wajib sebelum 000006:** email `users` yang duplikat beda
   kapital atau tanpa `@` membuat migrasi gagal (normalisasi lowercase lalu
   CHECK/UNIQUE); bersihkan duplikat dan email invalid lebih dulu.
 - `000007_customers_hardening` — `customers.avatar_url` + index riwayat
   komposit `bookings(customer_id, created_at DESC)`.
+- `000008_business_categories_and_directory_normalization` — lookup
+  `business_categories` (seed `fashion-style`, `health`, `restaurant-cafe`),
+  FK `businesses.category`, `review_count`, `foto_utama` kanonik
+  (`image_url` di-backfill lalu di-drop; alias API dipertahankan di query),
+  RLS + `REVOKE ALL FROM anon, authenticated` untuk `business_categories`
+  (total 10 tabel ber-RLS setelah versi ini).
+
+Keadaan Supabase bersama per 2026-12-27: baru `000001` + `000002` +
+`000004` yang diterapkan manual via psql session pooler (belum ada tabel
+`schema_migrations`); `000005`–`000008` belum diterapkan. Penerapan
+berikutnya menjalankan 000005→000008 berurutan setelah PR ini merge,
+dengan preflight email `users` di atas.
 
 Catatan `business_break_windows.break_range`: dihitung dari jam+menit saja,
 **detik diabaikan** (mis. 15:00:45 dianggap 15:00). API/jadwal memakai
