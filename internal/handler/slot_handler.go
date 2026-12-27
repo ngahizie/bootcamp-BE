@@ -28,8 +28,9 @@ func NewSlotHandler(slots PublicSlotService, logger *slog.Logger) *SlotHandler {
 }
 
 type slotResponse struct {
-	JamMulai   string `json:"jam_mulai"`
-	JamSelesai string `json:"jam_selesai"`
+	JamMulai        string `json:"jam_mulai"`
+	JamSelesai      string `json:"jam_selesai"`
+	AvailableTables *int   `json:"available_tables"`
 }
 
 type slotListResponse struct {
@@ -66,7 +67,10 @@ func (h *SlotHandler) ListSlots(w http.ResponseWriter, r *http.Request) {
 	}
 	slots := make([]slotResponse, 0, len(result.Slots))
 	for _, slot := range result.Slots {
-		slots = append(slots, slotResponse{JamMulai: slot.JamMulai, JamSelesai: slot.JamSelesai})
+		slots = append(slots, slotResponse{
+			JamMulai: slot.JamMulai, JamSelesai: slot.JamSelesai,
+			AvailableTables: slot.AvailableTables,
+		})
 	}
 	WriteSuccess(w, http.StatusOK, slotListResponse{
 		Date:            result.Date,

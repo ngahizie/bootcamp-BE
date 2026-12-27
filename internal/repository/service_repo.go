@@ -132,22 +132,26 @@ func (r *ServiceRepository) ToggleActive(ctx context.Context, serviceID, busines
 	return updated, nil
 }
 
+// ExpireOverdueBookingsForBusiness menjalankan lazy auto-cancel satu
+// tenant sekali sebelum profil publik menghitung sisa meja per layanan.
+func (r *ServiceRepository) ExpireOverdueBookingsForBusiness(
+	ctx context.Context, businessID string,
+) error {
+	_, err := expireOverdueBookings(ctx, r.pool, &businessID)
+	return err
+}
+
 // CountActiveTableBookings menghitung meja terpakai satu layanan
-// table_capacity pada satu tanggal, setelah lazy auto-cancel (issue #43).
-// Dipakai profil publik untuk available_tables hari ini.
+// table_capacity yang beririsan dengan jendela [startMinutes,endMinutes)
+// pada satu tanggal. Pemanggil wajib lazy auto-cancel lebih dulu, sekali
+// untuk seluruh layanan (issue #43).
 func (r *ServiceRepository) CountActiveTableBookings(
-	ctx context.Context, businessID, serviceID, date string,
+	ctx context.Context, businessID, serviceID, date string, startMinutes, endMinutes int,
 ) (int, error) {
-	if _, err := expireOverdueBookings(ctx, r.pool, &businessID); err != nil {
-		return 0, err
-	}
 	var count int
-	err := r.pool.QueryRow(ctx, `
-		SELECT count(*) FROM bookings
-		WHERE business_id = $1 AND service_id = $2 AND tanggal = $3::date
-		  AND booking_mode = 'table_capacity'
-		  AND status IN ('menunggu', 'sedang_dilayani')`,
-		businessID, serviceID, date).Scan(&count)
+	err := r.pool.QueryRow(ctx,
+		`SELECT count(*) FROM bookings WHERE `+tableOverlapCondition,
+		businessID, serviceID, date, startMinutes, endMinutes).Scan(&count)
 	if err != nil {
 		return 0, fmt.Errorf("count active table bookings: %w", err)
 	}

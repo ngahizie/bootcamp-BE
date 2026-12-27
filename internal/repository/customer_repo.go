@@ -140,7 +140,7 @@ func (r *CustomerRepository) ListBookingsByCustomerID(
 ) ([]domain.CustomerBooking, error) {
 	// Lazy auto-cancel agar riwayat pelanggan langsung menampilkan batal
 	// untuk booking menunggu yang kedaluwarsa (issue #43).
-	if _, err := expireOverdueBookings(ctx, r.pool, nil); err != nil {
+	if err := expireOverdueForCustomer(ctx, r.pool, customerID); err != nil {
 		return nil, err
 	}
 	rows, err := r.pool.Query(ctx, `

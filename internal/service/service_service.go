@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"unicode/utf8"
 
@@ -79,6 +80,21 @@ func (s *ServiceService) UpdateService(ctx context.Context, businessID, serviceI
 		return domain.Service{}, &domain.ValidationError{Details: details}
 	}
 	service.ID = serviceID
+	if input.TotalTables == nil || input.MaxGuests == nil {
+		// Field meja absen pada PUT berarti pertahankan nilai tersimpan,
+		// bukan mereset kapasitas ke default.
+		existing, err := s.services.GetByIDAndBusiness(ctx, serviceID, businessID)
+		if err != nil && !errors.Is(err, domain.ErrNotFound) {
+			return domain.Service{}, err
+		}
+		// ErrNotFound dibiarkan diputuskan Update di bawah (404 seragam).
+		if input.TotalTables == nil {
+			service.TotalTables = existing.TotalTables
+		}
+		if input.MaxGuests == nil {
+			service.MaxGuests = existing.MaxGuests
+		}
+	}
 	return s.services.Update(ctx, service)
 }
 

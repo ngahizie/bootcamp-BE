@@ -135,6 +135,9 @@ type BookingTicket struct {
 type Slot struct {
 	JamMulai   string
 	JamSelesai string
+	// AvailableTables hanya terisi mode table_capacity: sisa meja yang
+	// beririsan dengan jendela kedatangan slot ini (issue #43).
+	AvailableTables *int
 }
 
 // BookedInterval adalah rentang jam satu booking yang sudah tersimpan,

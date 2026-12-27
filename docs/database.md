@@ -128,6 +128,7 @@ Profil dan pengaturan operasional satu UMKM.
 | `jam_istirahat_selesai` | TIME | yes | — | lihat di atas |
 | `enable_staff_selection` | BOOLEAN | no | `FALSE` | MVP hanya `FALSE` (OD-01); disimpan untuk kompatibilitas kontrak |
 | `timezone` | VARCHAR(64) | no | `'Asia/Jakarta'` | IANA timezone; validasi di service |
+| `booking_mode` | VARCHAR(20) | no | default `'time_slot'`; CHECK in (`time_slot`,`table_capacity`); trigger menyinkronkan dari `category` (`restaurant-cafe` → `table_capacity`) (migrasi `000009`, issue #43) |
 | `category` | VARCHAR(50) | yes | — | FK → `business_categories(slug)` (000008, issue #40); hanya `fashion-style`, `health`, `restaurant-cafe` |
 | `area` | VARCHAR(100) | yes | — | Nama area/wilayah untuk pencarian direktori |
 | `lat` | DOUBLE PRECISION | yes | — | `chk_business_lat`: NULL atau -90..90 |
@@ -187,6 +188,8 @@ Layanan yang dapat dibooking.
 | `harga` | INTEGER | no | CHECK `>= 0 AND <= 100000000` (integer rupiah) |
 | `durasi_menit` | INTEGER | no | CHECK `>= 5 AND <= 480 AND durasi_menit % 5 = 0` |
 | `is_active` | BOOLEAN | no | `TRUE`; soft disable |
+| `total_tables` | INTEGER | no | default `1`; CHECK `1..500`; jumlah meja mode `table_capacity` (migrasi `000009`, issue #43) |
+| `max_guests` | SMALLINT | yes | CHECK `NULL` atau `1..50`; kapasitas orang per meja |
 | `created_at` | TIMESTAMPTZ | no | `NOW()` |
 | `updated_at` | TIMESTAMPTZ | no | `NOW()` |
 
@@ -211,6 +214,10 @@ Sumber tunggal reservasi online & walk-in.
 | `sumber` | VARCHAR(20) | no | default `'online'`; CHECK in (`online`,`walk_in`) |
 | `slot_range` | INT4RANGE | generated | `GENERATED ALWAYS AS (CASE WHEN jam_selesai > jam_mulai THEN int4range(menit(jam_mulai), menit(jam_selesai), '[)') ELSE NULL END) STORED` |
 | `customer_id` | UUID | yes | FK → `customers(id)` ON DELETE SET NULL (migrasi `000004_customers`); NULL untuk booking tamu/walk-in |
+| `booking_mode` | VARCHAR(20) | no | default `'time_slot'`; CHECK in (`time_slot`,`table_capacity`); disalin dari usaha saat booking dibuat (migrasi `000009`) |
+| `jumlah_tamu` | SMALLINT | yes | CHECK `NULL` atau `1..50`; ditolak service bila melebihi `services.max_guests` |
+| `expires_at` | TIMESTAMPTZ | yes | batas auto-cancel booking `menunggu`: kedatangan + 15 menit (semua kategori) |
+| `cancel_reason` | VARCHAR(40) | yes | CHECK `NULL` atau in (`customer_cancel`,`owner_cancel`,`auto_expired_15m`,`store_closed`) |
 | `created_at` | TIMESTAMPTZ | no | `NOW()` |
 | `updated_at` | TIMESTAMPTZ | no | `NOW()` |
 | — | CHECK | — | `chk_booking_time`: `jam_selesai > jam_mulai` |

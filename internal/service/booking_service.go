@@ -196,6 +196,12 @@ func (s *BookingService) createBooking(
 			if !service.IsActive {
 				return domain.ErrServiceInactive
 			}
+			if input.JumlahTamu != nil && service.MaxGuests != nil &&
+				*input.JumlahTamu > *service.MaxGuests {
+				return &domain.ValidationError{Details: map[string]string{
+					"jumlah_tamu": "jumlah_tamu melebihi kapasitas per meja layanan ini",
+				}}
+			}
 			return ValidateBookingWindow(BookingWindowInput{
 				Business:               business,
 				ServiceDurationMinutes: service.DurasiMenit,

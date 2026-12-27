@@ -37,6 +37,10 @@ type SlotEngineInput struct {
 	GranularityMinutes int
 	// BufferMinutes adalah jarak minimal jam_mulai dari Now untuk hari ini.
 	BufferMinutes int
+	// BookingMode table_capacity memakai semantik kedatangan yang sama
+	// dengan guard booking: kandidat mulai sebelum jam tutup dan di luar
+	// istirahat, jam_selesai = mulai + durasi boleh melewati jam tutup.
+	BookingMode domain.BookingMode
 }
 
 // SlotEngineResult adalah hasil perhitungan slot satu tanggal.
@@ -78,10 +82,21 @@ func ComputeSlots(input SlotEngineInput) (SlotEngineResult, error) {
 		return result, nil
 	}
 
-	for start := window.openMinutes; start+input.ServiceDurationMinutes <= window.closeMinutes; start += input.GranularityMinutes {
+	for start := window.openMinutes; start < window.closeMinutes; start += input.GranularityMinutes {
 		end := start + input.ServiceDurationMinutes
-		if window.overlapsBreak(start, end) {
-			continue
+		if input.BookingMode == domain.BookingModeTableCapacity {
+			// Samakan dengan ValidateBookingWindow mode meja: yang
+			// diperiksa jam kedatangan, bukan durasi kaku jam_selesai.
+			if window.overlapsBreak(start, start+1) {
+				continue
+			}
+		} else {
+			if end > window.closeMinutes {
+				break
+			}
+			if window.overlapsBreak(start, end) {
+				continue
+			}
 		}
 		if overlapsActiveBooking(start, end, input.Bookings) {
 			continue

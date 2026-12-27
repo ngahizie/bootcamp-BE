@@ -42,10 +42,17 @@ type SlotListResult struct {
 	AvailableTables *int
 }
 
-// tableBookingCounter adalah kontrak opsional hitung meja terpakai;
-// repository booking produksi mengimplementasikannya.
+// tableBookingCounter adalah kontrak opsional hitung meja terpakai yang
+// beririsan dengan jendela kedatangan; repository produksi
+// mengimplementasikannya.
 type tableBookingCounter interface {
-	CountActiveTableBookings(ctx context.Context, businessID, serviceID, date string) (int, error)
+	CountActiveTableBookings(ctx context.Context, businessID, serviceID, date string, startMinutes, endMinutes int) (int, error)
+}
+
+// tableBookingLister adalah kontrak opsional daftar booking meja aktif
+// untuk hitung sisa meja per slot.
+type tableBookingLister interface {
+	ListActiveTableBookings(ctx context.Context, businessID, serviceID, date string) ([]domain.BookedInterval, error)
 }
 
 // SlotService melayani daftar slot kosong publik: memvalidasi usaha dan
@@ -123,23 +130,19 @@ func (s *SlotService) ListSlots(ctx context.Context, slug, serviceID, date strin
 	if bookingMode == "" {
 		bookingMode = domain.BookingModeTimeSlot
 	}
-	var availableTables *int
+	var tableBookings []domain.BookedInterval
 	if bookingMode == domain.BookingModeTableCapacity {
 		// Booking meja paralel tidak mengunci slot waktu; ketersediaan
-		// ditentukan sisa meja, bukan overlap jam (issue #43).
+		// per slot ditentukan sisa meja yang beririsan dengan jendela
+		// kedatangan slot tersebut (issue #43). Lazy sweep sudah berjalan
+		// sekali lewat ListActiveByBusinessDate di atas.
 		bookings = nil
-		active := 0
-		if counter, ok := s.bookings.(tableBookingCounter); ok {
-			active, err = counter.CountActiveTableBookings(ctx, business.ID, service.ID, date)
+		if lister, ok := s.bookings.(tableBookingLister); ok {
+			tableBookings, err = lister.ListActiveTableBookings(ctx, business.ID, service.ID, date)
 			if err != nil {
 				return SlotListResult{}, err
 			}
 		}
-		available := service.TotalTables - active
-		if available < 0 {
-			available = 0
-		}
-		availableTables = &available
 	}
 	computed, err := ComputeSlots(SlotEngineInput{
 		Business:               business,
@@ -149,13 +152,36 @@ func (s *SlotService) ListSlots(ctx context.Context, slug, serviceID, date strin
 		Now:                    s.clock.Now(),
 		GranularityMinutes:     s.granularity,
 		BufferMinutes:          s.buffer,
+		BookingMode:            bookingMode,
 	})
 	if err != nil {
 		return SlotListResult{}, err
 	}
 	slots := computed.Slots
-	if availableTables != nil && *availableTables == 0 {
-		slots = []domain.Slot{}
+	var availableTables *int
+	if bookingMode == domain.BookingModeTableCapacity {
+		// Sisa meja per slot; field tingkat atas adalah nilai minimum
+		// antar-slot hari itu agar FE lama tetap dapat angka konservatif.
+		for i := range slots {
+			start, parseErr := parseClockMinutes(slots[i].JamMulai)
+			if parseErr != nil {
+				return SlotListResult{}, parseErr
+			}
+			active := countTableOverlap(start, start+service.DurasiMenit, tableBookings)
+			available := service.TotalTables - active
+			if available < 0 {
+				available = 0
+			}
+			slots[i].AvailableTables = &available
+			if availableTables == nil || available < *availableTables {
+				minimum := available
+				availableTables = &minimum
+			}
+		}
+		if availableTables == nil {
+			available := service.TotalTables
+			availableTables = &available
+		}
 	}
 	return SlotListResult{
 		Date:            date,
@@ -169,4 +195,22 @@ func (s *SlotService) ListSlots(ctx context.Context, slug, serviceID, date strin
 		MaxGuests:       service.MaxGuests,
 		AvailableTables: availableTables,
 	}, nil
+}
+
+// countTableOverlap menghitung booking meja aktif yang beririsan dengan
+// jendela kedatangan [start,end): menunggu hanya mengunci jendela jamnya,
+// sedang_dilayani yang sudah mulai tetap mengunci sampai selesai/batal.
+func countTableOverlap(start, end int, bookings []domain.BookedInterval) int {
+	count := 0
+	for _, booking := range bookings {
+		if !booking.Status.LocksSlot() {
+			continue
+		}
+		if booking.StartMinutes < end &&
+			(booking.EndMinutes > start ||
+				(booking.Status == domain.BookingStatusInService && booking.StartMinutes <= start)) {
+			count++
+		}
+	}
+	return count
 }

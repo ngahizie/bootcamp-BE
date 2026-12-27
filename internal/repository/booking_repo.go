@@ -106,6 +106,25 @@ func expireOverdueBookings(
 	return tag.RowsAffected(), nil
 }
 
+// expireOverdueForCustomer menjalankan lazy sweep hanya pada usaha yang
+// punya booking milik pelanggan tersebut, bukan semua tenant.
+func expireOverdueForCustomer(ctx context.Context, querier database.Querier, customerID string) error {
+	_, err := querier.Exec(ctx, `
+		UPDATE bookings
+		SET status = 'batal', cancel_reason = 'auto_expired_15m',
+		    updated_at = NOW()
+		WHERE status = 'menunggu'
+		  AND expires_at IS NOT NULL
+		  AND expires_at <= NOW()
+		  AND business_id IN (
+		      SELECT DISTINCT business_id FROM bookings WHERE customer_id = $1
+		  )`, customerID)
+	if err != nil {
+		return fmt.Errorf("expire overdue customer bookings: %w", err)
+	}
+	return nil
+}
+
 // expireOverdueForBusiness menjalankan lazy sweep satu tenant sebelum
 // membaca/menulis booking tenant tersebut.
 func (r *BookingRepository) expireOverdueForBusiness(ctx context.Context, businessID string) error {
@@ -153,27 +172,73 @@ func (r *BookingRepository) ListActiveByBusinessDate(
 	return intervals, nil
 }
 
+// tableOverlapCondition adalah syarat booking meja aktif yang beririsan
+// dengan jendela kedatangan [$4,$5) dalam menit: booking menunggu hanya
+// mengunci jendela jamnya, sedangkan sedang_dilayani yang sudah mulai
+// tetap mengunci meja sampai selesai/batal walau jam_selesai lewat.
+// Parameter: $1 business_id, $2 service_id, $3 tanggal, $4 mulai, $5 selesai.
+const tableOverlapCondition = `
+	business_id = $1 AND service_id = $2 AND tanggal = $3::date
+	AND booking_mode = 'table_capacity'
+	AND status IN ('menunggu', 'sedang_dilayani')
+	AND (EXTRACT(HOUR FROM jam_mulai)::int * 60 + EXTRACT(MINUTE FROM jam_mulai)::int) < $5
+	AND (
+		(EXTRACT(HOUR FROM jam_selesai)::int * 60 + EXTRACT(MINUTE FROM jam_selesai)::int) > $4
+		OR (status = 'sedang_dilayani'
+			AND (EXTRACT(HOUR FROM jam_mulai)::int * 60 + EXTRACT(MINUTE FROM jam_mulai)::int) <= $4)
+	)`
+
 // CountActiveTableBookings menghitung meja terpakai satu layanan
-// table_capacity pada satu tanggal: booking berstatus menunggu atau
-// sedang_dilayani. Lazy auto-cancel berjalan dulu agar booking
+// table_capacity yang beririsan dengan jendela kedatangan
+// [startMinutes,endMinutes) pada satu tanggal. Pemanggil wajib lazy
+// auto-cancel lebih dulu (sekali, bukan per layanan) agar booking
 // kedaluwarsa tidak ikut terhitung (issue #43).
 func (r *BookingRepository) CountActiveTableBookings(
-	ctx context.Context, businessID, serviceID, date string,
+	ctx context.Context, businessID, serviceID, date string, startMinutes, endMinutes int,
 ) (int, error) {
-	if err := r.expireOverdueForBusiness(ctx, businessID); err != nil {
-		return 0, err
-	}
 	var count int
-	err := r.pool.QueryRow(ctx, `
-		SELECT count(*) FROM bookings
-		WHERE business_id = $1 AND service_id = $2 AND tanggal = $3::date
-		  AND booking_mode = 'table_capacity'
-		  AND status IN ('menunggu', 'sedang_dilayani')`,
-		businessID, serviceID, date).Scan(&count)
+	err := r.pool.QueryRow(ctx,
+		`SELECT count(*) FROM bookings WHERE `+tableOverlapCondition,
+		businessID, serviceID, date, startMinutes, endMinutes).Scan(&count)
 	if err != nil {
 		return 0, fmt.Errorf("count active table bookings: %w", err)
 	}
 	return count, nil
+}
+
+// ListActiveTableBookings mengambil rentang booking meja aktif satu
+// layanan pada satu tanggal untuk hitung sisa meja per slot. Pemanggil
+// wajib lazy auto-cancel lebih dulu.
+func (r *BookingRepository) ListActiveTableBookings(
+	ctx context.Context, businessID, serviceID, date string,
+) ([]domain.BookedInterval, error) {
+	rows, err := r.pool.Query(ctx, `
+		SELECT (EXTRACT(HOUR FROM jam_mulai)::int * 60 + EXTRACT(MINUTE FROM jam_mulai)::int),
+		       (EXTRACT(HOUR FROM jam_selesai)::int * 60 + EXTRACT(MINUTE FROM jam_selesai)::int),
+		       status
+		FROM bookings
+		WHERE business_id = $1 AND service_id = $2 AND tanggal = $3::date
+		  AND booking_mode = 'table_capacity'
+		  AND status IN ('menunggu', 'sedang_dilayani')
+		ORDER BY jam_mulai ASC, jam_selesai ASC`, businessID, serviceID, date)
+	if err != nil {
+		return nil, fmt.Errorf("list active table bookings: %w", err)
+	}
+	defer rows.Close()
+	intervals := []domain.BookedInterval{}
+	for rows.Next() {
+		var interval domain.BookedInterval
+		var status string
+		if err := rows.Scan(&interval.StartMinutes, &interval.EndMinutes, &status); err != nil {
+			return nil, fmt.Errorf("scan active table booking: %w", err)
+		}
+		interval.Status = domain.BookingStatus(status)
+		intervals = append(intervals, interval)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate active table bookings: %w", err)
+	}
+	return intervals, nil
 }
 
 // ListByBusinessDate mengambil antrean satu usaha pada satu tanggal, urut
@@ -315,16 +380,14 @@ func (r *BookingRepository) CreateBooking(
 			bookingMode = domain.BookingModeTimeSlot
 		}
 		if bookingMode == domain.BookingModeTableCapacity {
-			// Meja terpakai = booking aktif layanan ini pada tanggal yang
-			// sama. Meja baru bebas saat status selesai/batal/auto-cancel,
-			// bukan saat jam_selesai tercapai (issue #43).
+			// Meja terpakai = booking aktif yang beririsan dengan jendela
+			// kedatangan booking ini, bukan seluruh hari. Tamu yang masih
+			// dilayani tetap mengunci meja sampai selesai/batal (issue #43).
 			var activeTables int
-			if err := tx.QueryRow(ctx, `
-				SELECT count(*) FROM bookings
-				WHERE business_id = $1 AND service_id = $2 AND tanggal = $3::date
-				  AND booking_mode = 'table_capacity'
-				  AND status IN ('menunggu', 'sedang_dilayani')`,
-				params.BusinessID, params.ServiceID, params.Tanggal).Scan(&activeTables); err != nil {
+			if err := tx.QueryRow(ctx,
+				`SELECT count(*) FROM bookings WHERE `+tableOverlapCondition,
+				params.BusinessID, params.ServiceID, params.Tanggal,
+				params.StartMinutes, endMinutes).Scan(&activeTables); err != nil {
 				return fmt.Errorf("count active table bookings: %w", err)
 			}
 			if activeTables >= service.TotalTables {
@@ -488,16 +551,26 @@ func bookingConstraintValidation(err error) error {
 func (r *BookingRepository) GetTicketByKodeBooking(
 	ctx context.Context, kode string,
 ) (domain.BookingTicket, error) {
-	// Lazy auto-cancel: tiket booking menunggu yang kedaluwarsa harus
-	// langsung tampil batal, bukan menunggu worker periodik (issue #43).
-	if _, err := r.ExpireOverdueBookings(ctx); err != nil {
+	// Lazy auto-cancel terbatas usaha pemilik tiket ini: request publik
+	// tanpa auth tidak boleh menyapu semua tenant (issue #43).
+	var ticketBusinessID string
+	err := r.pool.QueryRow(ctx,
+		`SELECT business_id::text FROM bookings WHERE kode_booking = $1`, kode,
+	).Scan(&ticketBusinessID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.BookingTicket{}, domain.ErrNotFound
+	}
+	if err != nil {
+		return domain.BookingTicket{}, fmt.Errorf("resolve ticket business: %w", err)
+	}
+	if err := r.expireOverdueForBusiness(ctx, ticketBusinessID); err != nil {
 		return domain.BookingTicket{}, err
 	}
 	var ticket domain.BookingTicket
 	var status, source, bookingMode string
 	var cancelReason *string
 	var estimasi *int
-	err := r.pool.QueryRow(ctx, `
+	err = r.pool.QueryRow(ctx, `
 		SELECT `+bookingColumns+`,
 		       bu.slug, bu.nama_usaha, bu.alamat, bu.link_gmaps,
 		       CASE WHEN b.status IN ('menunggu', 'sedang_dilayani') THEN (
