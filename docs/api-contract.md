@@ -224,6 +224,8 @@ Query param (semua opsional):
 | `sort` | `rating` (default) \| `nearest` | `rating`: rating DESC, nama ASC, id ASC. `nearest`: jarak ASC (usaha tanpa koordinat di belakang), lalu rating DESC, nama ASC, id ASC |
 | `lat` | angka -90..90 | Harus dikirim bersama `lng`; wajib untuk `sort=nearest` |
 | `lng` | angka -180..180 | Harus dikirim bersama `lat`; wajib untuk `sort=nearest` |
+| `page` | bilangan bulat >= 1 | Default `1`; di luar rentang / bukan bilangan bulat → `400 VALIDATION_ERROR` (bukan di-clamp) |
+| `limit` | bilangan bulat 1..100 | Default `20`; di luar rentang / bukan bilangan bulat → `400 VALIDATION_ERROR` (bukan di-clamp) |
 
 Response `200`:
 ```json
@@ -247,7 +249,8 @@ Response `200`:
         "distance_km": 0.95
       }
     ],
-    "total": 1
+    "total": 25,
+    "meta": { "page": 1, "limit": 20, "total": 25, "total_pages": 2 }
   }
 }
 ```
@@ -255,8 +258,10 @@ Ketentuan:
 - `distance_km` = jarak haversine (km, dibulatkan 2 desimal) dari `lat`/`lng` pengguna; `null` bila koordinat pengguna tidak dikirim atau koordinat usaha belum ada. Jarak mentah dipakai untuk pengurutan `nearest`.
 - `area`, `category`, `starting_price`, `image_url`, `lat`, `lng` dapat `null`; `rating` `0` berarti belum ada rating.
 - Field internal usaha (`no_wa`, jam operasional, hari libur, `enable_staff_selection`, `timezone`) tidak pernah dikirim.
-- Hasil kosong dikirim `businesses: []` dengan `total: 0`.
-- Error: `400 VALIDATION_ERROR` dengan detail per field untuk `q`/`category`/`sort`/`lat`/`lng` invalid (termasuk `lat` tanpa `lng`, `lat`/`lng` ganda, `sort=nearest` tanpa koordinat, atau nilai di luar rentang).
+- **Paginasi (issue #38):** daftar difilter dan diurutkan lebih dulu, lalu dipotong `limit` per halaman. `total` = jumlah seluruh baris yang cocok (sama dengan `meta.total`); `meta.total_pages = ceil(total / limit)` (`0` bila `total = 0`); `businesses` hanya berisi baris halaman `page` saat ini. `page` di luar jangkauan (mis. `page=4` saat `total_pages=3`) tetap `200` dengan `businesses: []` dan `meta` terisi.
+- Hasil kosong dikirim `businesses: []` dengan `total: 0`, `meta.total: 0`, `meta.total_pages: 0`.
+- **Rate limit (issue #38):** per IP `RATE_LIMIT_DIRECTORY_PER_MIN` (default `60`/menit, `middleware.RateLimit` pola issue #13); melebihi batas → `429 RATE_LIMITED` + header `Retry-After` (detik), tanpa data direktori.
+- Error: `400 VALIDATION_ERROR` dengan detail per field untuk `q`/`category`/`sort`/`lat`/`lng`/`page`/`limit` invalid (termasuk `lat` tanpa `lng`, `lat`/`lng`/`page`/`limit` ganda, `sort=nearest` tanpa koordinat, `page < 1`, `limit < 1` atau `> 100`, atau nilai di luar rentang).
 
 ## 3. Auth Admin
 

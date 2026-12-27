@@ -30,6 +30,7 @@ const (
 	defaultRateLimitLogin        = 5
 	defaultRateLimitSlots        = 60
 	defaultRateLimitTicket       = 30
+	defaultRateLimitDirectory    = 60
 	defaultLogLevel              = "info"
 	defaultDBMaxConns            = 10
 	defaultDevCORSAllowedOrigins = "http://localhost:5173"
@@ -38,25 +39,26 @@ const (
 // Config menyimpan seluruh konfigurasi aplikasi yang sudah divalidasi.
 // Nilai secret (JWTSecret, DatabaseURL) tidak boleh dicetak ke log atau response.
 type Config struct {
-	AppEnv                 string
-	AppPort                int
-	AppTimezone            string
-	Location               *time.Location
-	DatabaseURL            string
-	JWTSecret              string
-	JWTExpiresHours        int
-	CookieSecure           bool
-	CookieSameSite         string
-	CORSAllowedOrigins     []string
-	BookingBufferMinutes   int
-	SlotGranularityMinutes int
-	RateLimitBookingPerMin int
-	RateLimitLoginPerMin   int
-	RateLimitSlotsPerMin   int
-	RateLimitTicketPerMin  int
-	TrustedProxies         []netip.Prefix
-	LogLevel               string
-	DBMaxConns             int32
+	AppEnv                   string
+	AppPort                  int
+	AppTimezone              string
+	Location                 *time.Location
+	DatabaseURL              string
+	JWTSecret                string
+	JWTExpiresHours          int
+	CookieSecure             bool
+	CookieSameSite           string
+	CORSAllowedOrigins       []string
+	BookingBufferMinutes     int
+	SlotGranularityMinutes   int
+	RateLimitBookingPerMin   int
+	RateLimitLoginPerMin     int
+	RateLimitSlotsPerMin     int
+	RateLimitTicketPerMin    int
+	RateLimitDirectoryPerMin int
+	TrustedProxies           []netip.Prefix
+	LogLevel                 string
+	DBMaxConns               int32
 }
 
 // Load membaca environment variable (plus .env untuk non-produksi) lalu memvalidasinya.
@@ -191,6 +193,9 @@ func FromLookup(lookup func(string) string) (Config, error) {
 		return Config{}, err
 	}
 	if cfg.RateLimitTicketPerMin, err = intVar(get, "RATE_LIMIT_TICKET_PER_MIN", defaultRateLimitTicket, 1, 10000); err != nil {
+		return Config{}, err
+	}
+	if cfg.RateLimitDirectoryPerMin, err = intVar(get, "RATE_LIMIT_DIRECTORY_PER_MIN", defaultRateLimitDirectory, 1, 10000); err != nil {
 		return Config{}, err
 	}
 
