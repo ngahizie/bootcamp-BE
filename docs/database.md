@@ -128,8 +128,17 @@ Profil dan pengaturan operasional satu UMKM.
 | `jam_istirahat_selesai` | TIME | yes | — | lihat di atas |
 | `enable_staff_selection` | BOOLEAN | no | `FALSE` | MVP hanya `FALSE` (OD-01); disimpan untuk kompatibilitas kontrak |
 | `timezone` | VARCHAR(64) | no | `'Asia/Jakarta'` | IANA timezone; validasi di service |
+| `category` | VARCHAR(50) | yes | — | Kategori direktori publik (mis. `fashion-style`, `health`, `restaurant-cafe`); teks bebas, bukan enum DB |
+| `area` | VARCHAR(100) | yes | — | Nama area/wilayah untuk pencarian direktori |
+| `lat` | DOUBLE PRECISION | yes | — | `chk_business_lat`: NULL atau -90..90 |
+| `lng` | DOUBLE PRECISION | yes | — | `chk_business_lng`: NULL atau -180..180; `chk_business_latlng_pair`: `(lat IS NULL) = (lng IS NULL)` (koordinat wajib berpasangan) |
+| `rating` | NUMERIC(2,1) | no | `0` | `chk_business_rating`: 0..5; nilai `0` berarti belum ada rating |
+| `image_url` | TEXT | yes | — | URL gambar UMKM (validasi konten di sisi seed/admin) |
+| `starting_price` | BIGINT | yes | — | `chk_business_starting_price`: NULL atau ≥ 0 (rupiah) |
 | `created_at` | TIMESTAMPTZ | no | `NOW()` | |
 | `updated_at` | TIMESTAMPTZ | no | `NOW()` | Di-update aplikasi saat perubahan |
+
+> Kolom direktori (`category` … `starting_price`) ditambahkan migrasi `000002_business_directory` (issue #26). Semua nullable kecuali `rating` (default 0) sehingga baris `businesses` lama tetap valid tanpa backfill. Atribut direktori belum dapat diubah lewat `PUT /api/v1/admin/business`.
 
 ### 3.2 `business_weekly_holidays`
 Hari tutup rutin mingguan.
@@ -343,6 +352,7 @@ CREATE INDEX idx_bookings_business_date_wa_active
 | `users.email UNIQUE` | Login admin |
 | `idx_users_business_id` | Daftar user per tenant (admin/audit) |
 | `idx_services_business_active` | Profil publik & pilihan layanan aktif per usaha |
+| `idx_businesses_category_lower` (`lower(category)`) | Filter `category` direktori publik (`GET /api/v1/public/businesses`) |
 | `bookings.kode_booking UNIQUE` | Halaman tiket publik & lookup kode |
 | `idx_bookings_business_date_status` | Daftar antrean admin per tanggal/status |
 | `idx_bookings_business_date_time` | Urutan antrean `jam_mulai ASC` |

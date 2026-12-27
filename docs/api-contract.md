@@ -212,6 +212,52 @@ Response `200`:
 - Kode booking adalah capability token acak; rate limit 30/menit/IP.
 - Error: `404 NOT_FOUND` (kode tidak ada), `429`.
 
+### 2.6 Direktori UMKM Publik
+`GET /api/v1/public/businesses`
+
+Query param (semua opsional):
+
+| Param | Nilai | Catatan |
+|---|---|---|
+| `q` | teks, maks 100 karakter | Pencarian case-insensitive (substring) pada `nama_usaha`, `deskripsi`, `alamat`, `area`; karakter `%`/`_` diperlakukan literal |
+| `category` | teks, maks 50 karakter | Exact match case-insensitive (mis. `fashion-style`, `health`, `restaurant-cafe`) |
+| `sort` | `rating` (default) \| `nearest` | `rating`: rating DESC, nama ASC, id ASC. `nearest`: jarak ASC (usaha tanpa koordinat di belakang), lalu rating DESC, nama ASC, id ASC |
+| `lat` | angka -90..90 | Harus dikirim bersama `lng`; wajib untuk `sort=nearest` |
+| `lng` | angka -180..180 | Harus dikirim bersama `lat`; wajib untuk `sort=nearest` |
+
+Response `200`:
+```json
+{
+  "success": true,
+  "data": {
+    "businesses": [
+      {
+        "id": "b1...",
+        "slug": "warung-sate-dago",
+        "nama_usaha": "Warung Sate Dago",
+        "deskripsi": "Sate ayam khas",
+        "alamat": "Jl. Dago No. 10",
+        "area": "Dago",
+        "category": "restaurant-cafe",
+        "rating": 4.8,
+        "starting_price": 15000,
+        "image_url": "https://img.example/sate.jpg",
+        "lat": -6.885,
+        "lng": 107.613,
+        "distance_km": 0.95
+      }
+    ],
+    "total": 1
+  }
+}
+```
+Ketentuan:
+- `distance_km` = jarak haversine (km, dibulatkan 2 desimal) dari `lat`/`lng` pengguna; `null` bila koordinat pengguna tidak dikirim atau koordinat usaha belum ada. Jarak mentah dipakai untuk pengurutan `nearest`.
+- `area`, `category`, `starting_price`, `image_url`, `lat`, `lng` dapat `null`; `rating` `0` berarti belum ada rating.
+- Field internal usaha (`no_wa`, jam operasional, hari libur, `enable_staff_selection`, `timezone`) tidak pernah dikirim.
+- Hasil kosong dikirim `businesses: []` dengan `total: 0`.
+- Error: `400 VALIDATION_ERROR` dengan detail per field untuk `q`/`category`/`sort`/`lat`/`lng` invalid (termasuk `lat` tanpa `lng`, `lat`/`lng` ganda, `sort=nearest` tanpa koordinat, atau nilai di luar rentang).
+
 ## 3. Auth Admin
 
 ### 3.1 Login
