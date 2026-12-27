@@ -77,9 +77,13 @@ func New(deps Dependencies) http.Handler {
 		publicBookingHandler := handler.NewPublicBookingHandler(businessService, bookingService, deps.Logger)
 		ticketService := service.NewTicketService(repository.NewBookingRepository(deps.Pool))
 		ticketHandler := handler.NewTicketHandler(ticketService, deps.Logger)
+		directoryService := service.NewDirectoryService(businessRepository)
+		directoryHandler := handler.NewDirectoryHandler(directoryService, deps.Logger)
 
 		// Profil usaha publik: tanpa auth, hanya layanan aktif.
 		r.Get("/api/v1/businesses/{slug}", publicHandler.GetBusinessProfile)
+		// Direktori UMKM publik: search, filter kategori, urut rating/jarak.
+		r.Get("/api/v1/public/businesses", directoryHandler.List)
 		// Daftar slot kosong publik, rate limit per IP (issue #13).
 		r.With(middleware.RateLimit(deps.Config.RateLimitSlotsPerMin, deps.Config.TrustedProxies)).
 			Get("/api/v1/businesses/{slug}/slots", slotHandler.ListSlots)

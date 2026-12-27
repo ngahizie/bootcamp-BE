@@ -193,3 +193,47 @@ func replaceHolidays(ctx context.Context, tx pgx.Tx, business domain.Business) e
 	}
 	return nil
 }
+
+// ListDirectory mengambil seluruh usaha untuk direktori publik dengan filter
+// teks (substring case-insensitive pada nama_usaha, deskripsi, alamat, area)
+// dan kategori (exact match case-insensitive). Query terparameterisasi;
+// pencarian memakai strpos sehingga karakter % atau _ dari input tidak
+// berfungsi sebagai wildcard. Urutan final (rating/jarak) ditentukan service;
+// repository mengembalikan urut nama_usaha, id agar deterministik. Hasil
+// tidak pernah nil.
+func (r *BusinessRepository) ListDirectory(
+	ctx context.Context, filter domain.DirectoryFilter,
+) ([]domain.DirectoryBusiness, error) {
+	rows, err := r.pool.Query(ctx, `
+		SELECT id::text, slug, nama_usaha, deskripsi, alamat, area, category,
+		       rating::float8, starting_price, image_url, lat, lng
+		FROM businesses
+		WHERE ($1 = ''
+		       OR strpos(lower(nama_usaha), lower($1)) > 0
+		       OR strpos(lower(deskripsi), lower($1)) > 0
+		       OR strpos(lower(alamat), lower($1)) > 0
+		       OR strpos(lower(COALESCE(area, '')), lower($1)) > 0)
+		  AND ($2 = '' OR lower(category) = $2)
+		ORDER BY nama_usaha ASC, id ASC`, filter.Query, filter.Category)
+	if err != nil {
+		return nil, fmt.Errorf("list directory businesses: %w", err)
+	}
+	defer rows.Close()
+
+	businesses := []domain.DirectoryBusiness{}
+	for rows.Next() {
+		var business domain.DirectoryBusiness
+		if err := rows.Scan(
+			&business.ID, &business.Slug, &business.NamaUsaha, &business.Deskripsi,
+			&business.Alamat, &business.Area, &business.Category, &business.Rating,
+			&business.StartingPrice, &business.ImageURL, &business.Lat, &business.Lng,
+		); err != nil {
+			return nil, fmt.Errorf("scan directory business: %w", err)
+		}
+		businesses = append(businesses, business)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate directory businesses: %w", err)
+	}
+	return businesses, nil
+}
