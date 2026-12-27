@@ -189,6 +189,13 @@ func (s *BookingService) createBooking(
 			if !service.IsActive {
 				return domain.ErrServiceInactive
 			}
+			location, err := businessLocation(business.Timezone)
+			if err != nil {
+				return err
+			}
+			if business.RejectsNewBooking(date, now.In(location).Format("2006-01-02")) {
+				return domain.ErrStoreClosed
+			}
 			return ValidateBookingWindow(BookingWindowInput{
 				Business:               business,
 				ServiceDurationMinutes: service.DurasiMenit,

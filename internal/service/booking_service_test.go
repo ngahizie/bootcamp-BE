@@ -17,6 +17,7 @@ type fakeBookingStore struct {
 	summary      domain.BookingSummary
 	bookings     []domain.Booking
 	current      domain.Booking
+	business     domain.Business
 }
 
 func (f *fakeBookingStore) CreateBooking(
@@ -25,7 +26,10 @@ func (f *fakeBookingStore) CreateBooking(
 	f.createCalls++
 	f.createParams = params
 	// Jalankan validasi service seperti repository asli di dalam transaksi.
-	business := testSlotBusiness()
+	business := f.business
+	if business.ID == "" {
+		business = testSlotBusiness()
+	}
 	service := domain.Service{ID: params.ServiceID, DurasiMenit: 30, IsActive: true}
 	if err := params.Validate(business, service); err != nil {
 		return domain.Booking{}, err

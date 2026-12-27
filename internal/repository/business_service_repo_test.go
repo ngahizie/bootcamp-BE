@@ -38,13 +38,7 @@ func setupBusinessServiceSchema(t *testing.T) *pgxpool.Pool {
 		t.Fatalf("create schema: %v", err)
 	}
 	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), "DROP SCHEMA "+schema+" CASCADE") })
-	migration, err := os.ReadFile("../../migrations/000001_init_schema.up.sql")
-	if err != nil {
-		t.Fatalf("read migration: %v", err)
-	}
-	if _, err := pool.Exec(ctx, string(migration)); err != nil {
-		t.Fatalf("run migration: %v", err)
-	}
+	applyAllUpMigrations(t, ctx, pool)
 	return pool
 }
 

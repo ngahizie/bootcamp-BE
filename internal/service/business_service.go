@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ngahizie/bootcamp-be/internal/domain"
+	"github.com/ngahizie/bootcamp-be/internal/pkg/timeutil"
 )
 
 const (
@@ -17,6 +18,8 @@ const (
 	maxBusinessAddressLength = 500
 	maxBusinessDescLength    = 2000
 	maxSpecialHolidays       = 1000
+	maxPhotoURLLength        = 500
+	maxGalleryPhotos         = 6
 	minutesPerDay            = 24 * 60
 )
 
@@ -25,6 +28,8 @@ type BusinessStore interface {
 	GetBySlug(ctx context.Context, slug string) (domain.Business, error)
 	GetByID(ctx context.Context, businessID string) (domain.Business, error)
 	UpdateSettings(ctx context.Context, business domain.Business) (domain.Business, error)
+	UpdateSettingsLocked(ctx context.Context, businessID string, prepare func(current domain.Business) (domain.Business, error)) (domain.Business, error)
+	UpdateBusinessStatus(ctx context.Context, change domain.BusinessStatusChange) (domain.Business, int, error)
 }
 
 // ActiveServiceLister adalah kontrak baca layanan aktif untuk profil publik.
@@ -35,7 +40,12 @@ type ActiveServiceLister interface {
 // UpdateBusinessInput adalah body penuh PUT /admin/business (api-contract §4.5).
 // Pointer membedakan field absen/null dari nilai kosong: field wajib yang nil
 // ditolak, sedangkan LinkGmaps dan jam istirahat nil berarti null.
-// Slug dan timezone sengaja tidak ada di sini karena tidak dapat diubah.
+// FotoUtama/GaleriFoto/StatusToko/TutupSampaiTanggal opsional: nil berarti
+// tidak diubah (nilai lama dipertahankan); string kosong pada FotoUtama atau
+// TutupSampaiTanggal berarti dikosongkan (null); array kosong pada GaleriFoto
+// berarti galeri dikosongkan. StatusToko=open selalu mengosongkan
+// TutupSampaiTanggal (constraint chk_business_status_tutup). Slug dan timezone
+// sengaja tidak ada di sini karena tidak dapat diubah.
 type UpdateBusinessInput struct {
 	NamaUsaha            *string
 	Deskripsi            *string
@@ -49,17 +59,42 @@ type UpdateBusinessInput struct {
 	HariLiburRutin       *[]int
 	TanggalLiburKhusus   *[]string
 	EnableStaffSelection *bool
+	FotoUtama            *string
+	GaleriFoto           *[]string
+	StatusToko           *string
+	TutupSampaiTanggal   *string
+}
+
+// BusinessStatusInput adalah body PATCH /api/v1/admin/business/status:
+// action wajib salah satu aksi status toko, date opsional "YYYY-MM-DD"
+// (dipakai close_cancel_all sebagai tanggal pembatalan; default hari ini
+// menurut zona waktu usaha).
+type BusinessStatusInput struct {
+	Action string
+	Date   string
+}
+
+// BusinessStatusResult adalah response PATCH status toko: business terbaru
+// dan jumlah booking aktif yang dibatalkan (hanya > 0 untuk close_cancel_all).
+type BusinessStatusResult struct {
+	Business       domain.Business
+	CancelledCount int
 }
 
 // BusinessService menangani profil usaha publik dan pengaturan usaha admin.
 type BusinessService struct {
 	businesses BusinessStore
 	services   ActiveServiceLister
+	clock      timeutil.Clock
 }
 
 // NewBusinessService membuat BusinessService dari store usaha dan layanan.
-func NewBusinessService(businesses BusinessStore, services ActiveServiceLister) *BusinessService {
-	return &BusinessService{businesses: businesses, services: services}
+// Clock nil memakai jam sistem (dipakai perhitungan tanggal status toko).
+func NewBusinessService(businesses BusinessStore, services ActiveServiceLister, clock timeutil.Clock) *BusinessService {
+	if clock == nil {
+		clock = timeutil.SystemClock{}
+	}
+	return &BusinessService{businesses: businesses, services: services, clock: clock}
 }
 
 // GetPublicProfile mengambil profil usaha publik beserta hanya layanan aktifnya.
@@ -102,11 +137,215 @@ func (s *BusinessService) GetAdminBusiness(ctx context.Context, businessID strin
 // Input tidak valid menghasilkan *domain.ValidationError dengan detail per
 // field; perubahan jam/libur tidak membatalkan booking lama (tanpa auto-cancel).
 func (s *BusinessService) UpdateAdminBusiness(ctx context.Context, businessID string, input UpdateBusinessInput) (domain.Business, error) {
-	business, details := validateBusinessInput(businessID, input)
-	if len(details) > 0 {
-		return domain.Business{}, &domain.ValidationError{Details: details}
+	// Baca nilai terbaru, gabung, dan tulis dalam satu transaksi terkunci
+	// (UpdateSettingsLocked) agar perubahan status dari PATCH
+	// /admin/business/status tidak tertimpa nilai lama PUT.
+	return s.businesses.UpdateSettingsLocked(ctx, businessID,
+		func(current domain.Business) (domain.Business, error) {
+			business, details := validateBusinessInput(businessID, input)
+			mergeBusinessMediaAndStatus(&business, current, input, details)
+			if len(details) > 0 {
+				return domain.Business{}, &domain.ValidationError{Details: details}
+			}
+			return business, nil
+		})
+}
+
+// mergeBusinessMediaAndStatus menggabungkan field opsional foto/status pada
+// PUT /admin/business: field yang tidak dikirim (nil) mempertahankan nilai
+// lama dari current, sedangkan yang dikirim divalidasi ketat. Galeri disimpan
+// ternormalisasi di tabel business_photos (urutan array = sort_order 1..n).
+func mergeBusinessMediaAndStatus(
+	business *domain.Business, current domain.Business, input UpdateBusinessInput, details map[string]string,
+) {
+	if input.FotoUtama == nil {
+		business.FotoUtama = current.FotoUtama
+	} else {
+		business.FotoUtama = validatePhotoURL(*input.FotoUtama, "foto_utama", details)
 	}
-	return s.businesses.UpdateSettings(ctx, business)
+	if input.GaleriFoto == nil {
+		business.GaleriFoto = append([]string{}, current.GaleriFoto...)
+	} else {
+		business.GaleriFoto = validateGallery(*input.GaleriFoto, details)
+	}
+	if business.GaleriFoto == nil {
+		business.GaleriFoto = []string{}
+	}
+
+	if input.StatusToko == nil {
+		business.StatusToko = current.StatusToko
+	} else {
+		status := domain.StatusToko(strings.TrimSpace(*input.StatusToko))
+		switch status {
+		case domain.StatusTokoOpen, domain.StatusTokoClosingAfterQueue, domain.StatusTokoClosed:
+			business.StatusToko = status
+		default:
+			details["status_toko"] = "status_toko harus open, closing_after_queue, atau closed"
+		}
+	}
+	if business.StatusToko == "" {
+		business.StatusToko = domain.StatusTokoOpen
+	}
+
+	if input.TutupSampaiTanggal == nil {
+		business.TutupSampaiTanggal = current.TutupSampaiTanggal
+	} else {
+		business.TutupSampaiTanggal = validateTutupSampaiTanggal(*input.TutupSampaiTanggal, details)
+	}
+	// Constraint chk_business_status_tutup (#42): status open wajib
+	// tutup_sampai_tanggal NULL, jadi normalisasi PUT status_toko=open agar
+	// tanggal tutup ikut dikosongkan (bukan 23514 / 500).
+	if business.StatusToko == domain.StatusTokoOpen {
+		business.TutupSampaiTanggal = nil
+	}
+}
+
+// validatePhotoURL memvalidasi URL foto: string kosong berarti null (hapus),
+// selain itu wajib URL https valid tanpa spasi dengan panjang maks 500.
+func validatePhotoURL(value, field string, details map[string]string) *string {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return nil
+	}
+	if !isValidPhotoURL(trimmed) {
+		details[field] = "wajib URL https yang valid (maks 500 karakter)"
+		return nil
+	}
+	return &trimmed
+}
+
+// validateGallery memvalidasi galeri foto: maksimal 6 URL https valid.
+// Array kosong berarti galeri dikosongkan.
+func validateGallery(values []string, details map[string]string) []string {
+	if len(values) > maxGalleryPhotos {
+		details["galeri_foto"] = "galeri_foto maksimal 6 URL"
+		return []string{}
+	}
+	result := make([]string, 0, len(values))
+	for _, raw := range values {
+		trimmed := strings.TrimSpace(raw)
+		if !isValidPhotoURL(trimmed) {
+			details["galeri_foto"] = "setiap foto galeri wajib URL https yang valid (maks 500 karakter)"
+			return []string{}
+		}
+		result = append(result, trimmed)
+	}
+	return result
+}
+
+func isValidPhotoURL(raw string) bool {
+	if raw == "" || len(raw) > maxPhotoURLLength {
+		return false
+	}
+	for _, r := range raw {
+		if r <= ' ' {
+			return false
+		}
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	return parsed.Scheme == "https" && parsed.Host != "" && parsed.User == nil
+}
+
+// validateTutupSampaiTanggal memvalidasi tanggal tutup sementara: string
+// kosong berarti null (hapus), selain itu wajib tanggal kalender valid.
+func validateTutupSampaiTanggal(value string, details map[string]string) *string {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return nil
+	}
+	if _, err := timeutil.ParseDate(trimmed); err != nil {
+		details["tutup_sampai_tanggal"] = "format tanggal harus YYYY-MM-DD yang valid"
+		return nil
+	}
+	return &trimmed
+}
+
+// UpdateBusinessStatus menjalankan aksi status toko (issue #35):
+//   - close_finish_queue: status closing_after_queue dengan
+//     tutup_sampai_tanggal = besok (booking baru ditolak sampai besok, antrean
+//     aktif tetap bisa diselesaikan, lalu toko otomatis menerima booking lagi);
+//   - close_cancel_all: status closed dan seluruh booking aktif pada tanggal
+//     terkait (date atau hari ini) dibatalkan atomik, mengembalikan jumlahnya;
+//   - reopen_now: status open, hapus tutup_sampai_tanggal dan libur khusus hari ini;
+//   - reopen_tomorrow / reopen_day_after_tomorrow: status closed dengan
+//     tutup_sampai_tanggal besok / lusa (toko efektif buka kembali tanggal itu).
+//
+// Hari ini dihitung dari jam + zona waktu usaha. Action tidak dikenal atau
+// format date invalid menghasilkan *domain.ValidationError (400).
+func (s *BusinessService) UpdateBusinessStatus(
+	ctx context.Context, businessID string, input BusinessStatusInput,
+) (BusinessStatusResult, error) {
+	action := strings.TrimSpace(input.Action)
+	date := strings.TrimSpace(input.Date)
+	details := map[string]string{}
+	switch action {
+	case "close_finish_queue", "close_cancel_all", "reopen_now",
+		"reopen_tomorrow", "reopen_day_after_tomorrow":
+	default:
+		details["action"] = "action harus close_finish_queue, close_cancel_all, reopen_now, reopen_tomorrow, atau reopen_day_after_tomorrow"
+	}
+	if date != "" {
+		if _, err := timeutil.ParseDate(date); err != nil {
+			details["date"] = "format tanggal harus YYYY-MM-DD yang valid"
+		}
+	}
+	if len(details) > 0 {
+		return BusinessStatusResult{}, &domain.ValidationError{Details: details}
+	}
+
+	business, err := s.businesses.GetByID(ctx, businessID)
+	if err != nil {
+		return BusinessStatusResult{}, err
+	}
+	location, err := businessLocation(business.Timezone)
+	if err != nil {
+		return BusinessStatusResult{}, err
+	}
+	today := s.clock.Now().In(location).Format("2006-01-02")
+
+	change := domain.BusinessStatusChange{BusinessID: businessID}
+	switch action {
+	case "close_finish_queue":
+		// closing_after_queue menolak booking baru hari ini dan kedaluwarsa
+		// otomatis besok: tutup_sampai_tanggal diisi besok, sama seperti
+		// reopen_tomorrow, sehingga toko kembali menerima booking tanpa aksi
+		// admin (issue #35 review).
+		change.Status = domain.StatusTokoClosingAfterQueue
+		change.TutupSampaiTanggal = addDays(today, 1)
+	case "close_cancel_all":
+		change.Status = domain.StatusTokoClosed
+		change.CancelBookingsDate = date
+		if change.CancelBookingsDate == "" {
+			change.CancelBookingsDate = today
+		}
+	case "reopen_now":
+		change.Status = domain.StatusTokoOpen
+		change.DeleteSpecialHolidayDate = today
+	case "reopen_tomorrow":
+		change.Status = domain.StatusTokoClosed
+		change.TutupSampaiTanggal = addDays(today, 1)
+	case "reopen_day_after_tomorrow":
+		change.Status = domain.StatusTokoClosed
+		change.TutupSampaiTanggal = addDays(today, 2)
+	}
+	updated, cancelled, err := s.businesses.UpdateBusinessStatus(ctx, change)
+	if err != nil {
+		return BusinessStatusResult{}, err
+	}
+	return BusinessStatusResult{Business: updated, CancelledCount: cancelled}, nil
+}
+
+// addDays menambahkan sejumlah hari pada tanggal "YYYY-MM-DD".
+func addDays(date string, days int) *string {
+	parsed, err := time.Parse("2006-01-02", date)
+	if err != nil {
+		return nil
+	}
+	next := parsed.AddDate(0, 0, days).Format("2006-01-02")
+	return &next
 }
 
 // validateBusinessInput memeriksa seluruh field kontrak §4.5 dan mengembalikan
