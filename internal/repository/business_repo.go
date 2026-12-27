@@ -28,7 +28,8 @@ const businessColumns = `id::text, slug, nama_usaha, deskripsi, alamat, link_gma
        to_char(jam_buka, 'HH24:MI'), to_char(jam_tutup, 'HH24:MI'),
        to_char(jam_istirahat_mulai, 'HH24:MI'),
        to_char(jam_istirahat_selesai, 'HH24:MI'),
-       enable_staff_selection, timezone, created_at, updated_at,
+       enable_staff_selection, category, booking_mode, timezone,
+       created_at, updated_at,
        foto_utama, status_toko, tutup_sampai_tanggal::text`
 
 const businessSelect = `SELECT ` + businessColumns + ` FROM businesses `
@@ -183,7 +184,7 @@ func (r *BusinessRepository) UpdateBusinessStatus(
 		}
 		if change.CancelBookingsDate != "" {
 			tag, err := tx.Exec(ctx, `
-				UPDATE bookings SET status = 'batal', updated_at = NOW()
+				UPDATE bookings SET status = 'batal', cancel_reason = 'store_closed', updated_at = NOW()
 				WHERE business_id = $1 AND tanggal = $2::date
 				  AND status IN ('menunggu', 'sedang_dilayani')`,
 				change.BusinessID, change.CancelBookingsDate)
@@ -240,19 +241,20 @@ func (r *BusinessRepository) getOne(ctx context.Context, query string, arg strin
 
 func scanBusiness(row pgx.Row) (domain.Business, error) {
 	var business domain.Business
-	var status string
+	var bookingMode, status string
 	err := row.Scan(
 		&business.ID, &business.Slug, &business.NamaUsaha, &business.Deskripsi,
 		&business.Alamat, &business.LinkGmaps, &business.NoWA,
 		&business.JamBuka, &business.JamTutup,
 		&business.JamIstirahatMulai, &business.JamIstirahatSelesai,
-		&business.EnableStaffSelection, &business.Timezone,
-		&business.CreatedAt, &business.UpdatedAt,
+		&business.EnableStaffSelection, &business.Category, &bookingMode,
+		&business.Timezone, &business.CreatedAt, &business.UpdatedAt,
 		&business.FotoUtama, &status, &business.TutupSampaiTanggal,
 	)
 	if err != nil {
 		return domain.Business{}, err
 	}
+	business.BookingMode = domain.BookingMode(bookingMode)
 	business.HariLiburRutin = []int{}
 	business.TanggalLiburKhusus = []string{}
 	business.JamSlotTerblokir = []string{}

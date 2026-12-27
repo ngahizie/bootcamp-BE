@@ -3,6 +3,7 @@ package repository
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 
@@ -32,5 +33,27 @@ func TestBookingConstraintValidation(t *testing.T) {
 		if _, ok := validationErr.Details[tc.wantField]; !ok {
 			t.Errorf("%s: details %v tidak memuat %q", tc.constraint, validationErr.Details, tc.wantField)
 		}
+	}
+}
+
+// TestBookingExpiresAt: expires_at = kedatangan + 15 menit menurut zona
+// usaha; kedatangan yang sudah lewat memakai now + 15 menit (issue #43).
+func TestBookingExpiresAt(t *testing.T) {
+	business := domain.Business{Timezone: "Asia/Jakarta"}
+	jakarta, err := time.LoadLocation("Asia/Jakarta")
+	if err != nil {
+		t.Fatalf("load location: %v", err)
+	}
+	now := time.Date(2026, 12, 27, 10, 0, 0, 0, jakarta)
+
+	future := bookingExpiresAt(business, "2026-12-27", 19*60, now)
+	wantFuture := time.Date(2026, 12, 27, 19, 15, 0, 0, jakarta)
+	if !future.Equal(wantFuture) {
+		t.Errorf("expires_at mendatang = %v, want %v", future, wantFuture)
+	}
+
+	past := bookingExpiresAt(business, "2026-12-27", 9*60, now)
+	if want := now.Add(15 * time.Minute); !past.Equal(want) {
+		t.Errorf("expires_at kedatangan lewat = %v, want %v", past, want)
 	}
 }

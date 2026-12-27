@@ -132,13 +132,13 @@ func TestCustomerBookingLink_EndToEnd(t *testing.T) {
 	if item.BusinessSlug != "usaha-a" || item.NamaUsaha != "Usaha A" {
 		t.Errorf("business_slug/nama_usaha riwayat = %q/%q", item.BusinessSlug, item.NamaUsaha)
 	}
-	if item.BookingMode != nil || item.JumlahTamu != nil ||
-		item.ExpiresAt != nil || item.CancelReason != nil {
-		t.Errorf("field tanpa kolom skema harus null: %+v", item)
+	if item.BookingMode == nil || *item.BookingMode != "time_slot" ||
+		item.JumlahTamu != nil || item.ExpiresAt == nil || item.CancelReason != nil {
+		t.Errorf("field booking riwayat tidak sesuai: %+v", item)
 	}
 	for _, want := range []string{
-		`"business_slug":"usaha-a"`, `"booking_mode":null`, `"jumlah_tamu":null`,
-		`"expires_at":null`, `"cancel_reason":null`, `"limit":20`, `"offset":0`,
+		`"business_slug":"usaha-a"`, `"booking_mode":"time_slot"`, `"jumlah_tamu":null`,
+		`"cancel_reason":null`, `"limit":20`, `"offset":0`,
 	} {
 		if !strings.Contains(historyBody, want) {
 			t.Errorf("riwayat tidak memuat %s: %s", want, historyBody)

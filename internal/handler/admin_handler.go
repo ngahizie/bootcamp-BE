@@ -217,6 +217,8 @@ type serviceRequest struct {
 	Harga       *int64  `json:"harga"`
 	DurasiMenit *int    `json:"durasi_menit"`
 	IsActive    *bool   `json:"is_active"`
+	TotalTables *int    `json:"total_tables"`
+	MaxGuests   *int    `json:"max_guests"`
 }
 
 func (req serviceRequest) toInput() service.ServiceInput {
@@ -225,6 +227,8 @@ func (req serviceRequest) toInput() service.ServiceInput {
 		Harga:       req.Harga,
 		DurasiMenit: req.DurasiMenit,
 		IsActive:    req.IsActive,
+		TotalTables: req.TotalTables,
+		MaxGuests:   req.MaxGuests,
 	}
 }
 

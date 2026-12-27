@@ -39,6 +39,29 @@ func ValidBookingTransition(from, to BookingStatus) bool {
 	}
 }
 
+// BookingMode adalah cara usaha menjual ketersediaan (issue #43).
+// restaurant-cafe memakai table_capacity (jumlah meja), kategori lain
+// memakai time_slot (satu booking aktif per rentang waktu).
+type BookingMode string
+
+// Mode booking yang dikenal sistem.
+const (
+	BookingModeTimeSlot      BookingMode = "time_slot"
+	BookingModeTableCapacity BookingMode = "table_capacity"
+)
+
+// CancelReason adalah alasan pembatalan booking (issue #43). Nilai string
+// mengikuti kolom bookings.cancel_reason.
+type CancelReason string
+
+// Alasan pembatalan yang dikenal sistem.
+const (
+	CancelReasonCustomer    CancelReason = "customer_cancel"
+	CancelReasonOwner       CancelReason = "owner_cancel"
+	CancelReasonAutoExpired CancelReason = "auto_expired_15m"
+	CancelReasonStoreClosed CancelReason = "store_closed"
+)
+
 // BookingSource adalah sumber booking sesuai kolom bookings.sumber.
 type BookingSource string
 
@@ -67,6 +90,10 @@ type Booking struct {
 	JamSelesai    string
 	Status        BookingStatus
 	Sumber        BookingSource
+	BookingMode   BookingMode
+	JumlahTamu    *int
+	ExpiresAt     *time.Time
+	CancelReason  *CancelReason
 	Service       Service
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
@@ -108,6 +135,9 @@ type BookingTicket struct {
 type Slot struct {
 	JamMulai   string
 	JamSelesai string
+	// AvailableTables hanya terisi mode table_capacity: sisa meja yang
+	// beririsan dengan jendela kedatangan slot ini (issue #43).
+	AvailableTables *int
 }
 
 // BookedInterval adalah rentang jam satu booking yang sudah tersimpan,
@@ -141,12 +171,9 @@ type CustomerBooking struct {
 	Tanggal      string
 	JamMulai     string
 	JamSelesai   string
-	// BookingMode, JumlahTamu, ExpiresAt, dan CancelReason belum punya
-	// kolom di skema bookings saat ini (issue #49); nil berarti belum
-	// tersedia dan diteruskan ke API sebagai null, bukan nilai karangan.
-	BookingMode  *string
+	BookingMode  BookingMode
 	JumlahTamu   *int
 	ExpiresAt    *time.Time
-	CancelReason *string
+	CancelReason *CancelReason
 	CreatedAt    time.Time
 }

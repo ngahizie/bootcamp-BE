@@ -51,6 +51,10 @@ type ticketResponse struct {
 	NamaPelanggan     string                 `json:"nama_pelanggan"`
 	NoWAMasked        *string                `json:"no_wa_masked"`
 	Catatan           *string                `json:"catatan"`
+	BookingMode       string                 `json:"booking_mode"`
+	JumlahTamu        *int                   `json:"jumlah_tamu"`
+	ExpiresAt         *string                `json:"expires_at"`
+	CancelReason      *string                `json:"cancel_reason"`
 	Service           publicServiceResponse  `json:"service"`
 	Business          ticketBusinessResponse `json:"business"`
 }
@@ -87,12 +91,11 @@ func (h *TicketHandler) GetTicket(w http.ResponseWriter, r *http.Request) {
 		NamaPelanggan:     ticket.Booking.NamaPelanggan,
 		NoWAMasked:        masked,
 		Catatan:           ticket.Booking.Catatan,
-		Service: publicServiceResponse{
-			ID:          ticket.Booking.Service.ID,
-			NamaLayanan: ticket.Booking.Service.NamaLayanan,
-			Harga:       ticket.Booking.Service.Harga,
-			DurasiMenit: ticket.Booking.Service.DurasiMenit,
-		},
+		BookingMode:       bookingModeOrDefault(ticket.Booking.BookingMode),
+		JumlahTamu:        ticket.Booking.JumlahTamu,
+		ExpiresAt:         formatExpiresAt(ticket.Booking.ExpiresAt),
+		CancelReason:      formatCancelReason(ticket.Booking.CancelReason),
+		Service:           toPublicServiceResponse(ticket.Booking.Service),
 		Business: ticketBusinessResponse{
 			Slug:      ticket.Business.Slug,
 			NamaUsaha: ticket.Business.NamaUsaha,

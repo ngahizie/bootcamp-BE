@@ -116,6 +116,39 @@ func (s *BusinessService) GetPublicProfile(ctx context.Context, slug string) (do
 	if err != nil {
 		return domain.Business{}, nil, err
 	}
+	if business.BookingMode == domain.BookingModeTableCapacity {
+		if counter, ok := s.services.(tableBookingCounter); ok {
+			// Lazy sweep sekali untuk seluruh layanan, bukan per layanan.
+			if sweeper, ok := s.services.(interface {
+				ExpireOverdueBookingsForBusiness(ctx context.Context, businessID string) error
+			}); ok {
+				if sweepErr := sweeper.ExpireOverdueBookingsForBusiness(ctx, business.ID); sweepErr != nil {
+					return domain.Business{}, nil, sweepErr
+				}
+			}
+			location, locErr := businessLocation(business.Timezone)
+			if locErr != nil {
+				return domain.Business{}, nil, locErr
+			}
+			now := time.Now().In(location)
+			today := now.Format("2006-01-02")
+			nowMinutes := now.Hour()*60 + now.Minute()
+			for i := range services {
+				// available_tables profil = sisa meja hari ini pada
+				// jendela waktu sekarang menurut zona usaha.
+				active, countErr := counter.CountActiveTableBookings(
+					ctx, business.ID, services[i].ID, today, nowMinutes, nowMinutes+1)
+				if countErr != nil {
+					return domain.Business{}, nil, countErr
+				}
+				available := services[i].TotalTables - active
+				if available < 0 {
+					available = 0
+				}
+				services[i].AvailableTables = &available
+			}
+		}
+	}
 	return business, services, nil
 }
 
