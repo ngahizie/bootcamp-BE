@@ -1,6 +1,6 @@
 # Deployment & Setup Lokal — Backend (`bootcamp-BE`)
 
-Dokumen ini menjelaskan cara menjalankan backend secara lokal dan checklist rilis produksi. File aplikasi awal (`go.mod`, `Makefile`, `Dockerfile`, `docker-compose.yml`, `migrations/`) sudah tersedia dari issue #2/#3; seeder (`cmd/seed`) menyusul di issue #14.
+Dokumen ini menjelaskan cara menjalankan backend secara lokal dan checklist rilis produksi. File aplikasi awal (`go.mod`, `Makefile`, `Dockerfile`, `docker-compose.yml`, `migrations/`) sudah tersedia dari issue #2/#3; seeder demo (`cmd/seed`) dan skrip UAT (`scripts/uat.sh`) tersedia dari issue #14.
 
 ## 1. Prasyarat
 
@@ -69,7 +69,7 @@ curl http://localhost:8080/healthz
 ```
 Ekspektasi: `{"status":"ok","database":"up","timezone":"Asia/Jakarta"}`.
 
-`make seed` baru tersedia setelah `cmd/seed` dibuat di issue #14. Seed admin demo (lokal saja) direncanakan memakai `owner@pangkasrapi.test` / `demo12345` dengan hash Argon2id. **Jangan pakai kredensial demo di produksi.**
+`make seed` menjalankan `cmd/seed` (idempotent, menolak `APP_ENV=production`); akun demo lokal ada di `docs/demo-accounts.md` (`demo.barber@siram.demo` / `DemoSIRAM123`, hash Argon2id). **Jangan pakai kredensial demo di produksi.** Setelah server lokal jalan, `BASE_URL=http://localhost:8080 make uat` menjalankan skrip UAT backend (`scripts/uat.sh`); hasil UAT tercatat di `docs/uat-report.md`.
 
 ## 5. Menjalankan Tes
 

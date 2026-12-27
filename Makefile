@@ -1,6 +1,6 @@
 SHELL := /bin/sh
 
-.PHONY: run test vet fmt build migrate-up migrate-down seed vuln
+.PHONY: run test vet fmt build migrate-up migrate-down seed uat vuln
 
 run:
 	go run ./cmd/api
@@ -30,6 +30,11 @@ migrate-down:
 
 seed:
 	go run ./cmd/seed
+
+# UAT backend end-to-end terhadap server lokal (DB dummy berisi hasil seed).
+# Jalankan server lebih dulu (`make run`) lalu `BASE_URL=http://localhost:8080 make uat`.
+uat:
+	bash scripts/uat.sh
 
 vuln:
 	govulncheck ./...
