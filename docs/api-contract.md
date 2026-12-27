@@ -104,7 +104,7 @@ Response `200`:
 - `hari_libur_rutin`: array integer unik 0–6 (0=Minggu..6=Sabtu).
 - `tanggal_libur_khusus`: array string `YYYY-MM-DD` terurut.
 - `foto_utama`: URL `https://` maks 500 karakter atau `null`; `galeri_foto`: array maks 6 URL `https://` (tidak pernah `null`, kosong → `[]`).
-- `status_toko`: `open` | `closing_after_queue` | `closed`; `tutup_sampai_tanggal`: `YYYY-MM-DD` atau `null` (toko efektif menerima booking lagi mulai tanggal tersebut).
+- `status_toko`: `open` | `closing_after_queue` | `closed`; `tutup_sampai_tanggal`: `YYYY-MM-DD` atau `null` (toko efektif menerima booking lagi mulai tanggal tersebut). Galeri dibaca dari `business_photos` urut `sort_order` 1..6.
 - `status_toko` adalah status **tersimpan**; FE menghitung status efektif dengan `tutup_sampai_tanggal`: bila `status_toko` `closed`/`closing_after_queue` dan tanggal hari ini (zona waktu usaha) sudah `>= tutup_sampai_tanggal`, usaha efektif buka kembali walaupun `status_toko` belum diubah (backend tetap menolak booking untuk tanggal sebelum `tutup_sampai_tanggal`).
 - Hanya layanan `is_active=true` yang dikembalikan.
 - `no_wa` usaha adalah nomor publik usaha (bukan nomor pelanggan).
@@ -427,8 +427,8 @@ Aturan:
 - `link_gmaps` boleh null; jika diisi wajib `https://` dan host allowlist (`maps.google.com`, `www.google.com`, `google.com`, `maps.app.goo.gl`, `goo.gl`).
 - `hari_libur_rutin`: integer unik 0–6; `tanggal_libur_khusus`: array unik `YYYY-MM-DD` valid.
 - `enable_staff_selection`: MVP hanya boleh `false`; `true` → `400 VALIDATION_ERROR` dengan pesan fitur belum tersedia (OD-01).
-- `foto_utama`: URL `https://` valid tanpa spasi, maks 500 karakter; `""` mengosongkan (`null`). `galeri_foto`: array maks 6 URL `https://` valid; `[]` mengosongkan galeri. Field `foto_utama`/`galeri_foto`/`status_toko`/`tutup_sampai_tanggal` opsional: bila tidak dikirim, nilai lama dipertahankan.
-- `status_toko`: `open` | `closing_after_queue` | `closed`. `tutup_sampai_tanggal`: `YYYY-MM-DD` valid atau `""` untuk mengosongkan. Perubahan status lewat PUT tidak membatalkan booking; gunakan `PATCH /api/v1/admin/business/status` untuk penanganan antrean.
+- `foto_utama`: URL `https://` valid tanpa spasi, maks 500 karakter; `""` mengosongkan (`null`). `galeri_foto`: array maks 6 URL `https://` valid, disimpan ternormalisasi di tabel `business_photos` (urutan array = `sort_order` 1..n, dibaca kembali terurut); `[]` mengosongkan galeri. Field `foto_utama`/`galeri_foto`/`status_toko`/`tutup_sampai_tanggal` opsional: bila tidak dikirim, nilai lama dipertahankan.
+- `status_toko`: `open` | `closing_after_queue` | `closed`. `tutup_sampai_tanggal`: `YYYY-MM-DD` valid atau `""` untuk mengosongkan. Sesuai constraint `chk_business_status_tutup` (#42), `status_toko=open` selalu menormalkan `tutup_sampai_tanggal` menjadi `null` walau klien mengirim tanggal. Perubahan status lewat PUT tidak membatalkan booking; gunakan `PATCH /api/v1/admin/business/status` untuk penanganan antrean.
 - `slug` tidak diubah lewat endpoint ini.
 - Response `200` berisi data business admin lengkap (termasuk `slug`, holiday arrays, `foto_utama`, `galeri_foto`, `status_toko`, `tutup_sampai_tanggal`, dll); `GET /api/v1/admin/business` mengembalikan bentuk yang sama.
 

@@ -63,13 +63,30 @@ func TestBusinessRepository_UpdateSettingsMediaAndStatus(t *testing.T) {
 		reloaded.TutupSampaiTanggal == nil || *reloaded.TutupSampaiTanggal != tutup {
 		t.Errorf("round-trip GetBySlug tidak sesuai: %+v", reloaded)
 	}
-	var galeriType string
-	if err := pool.QueryRow(ctx,
-		`SELECT jsonb_typeof(galeri_foto) FROM businesses WHERE id = $1`, businessID).Scan(&galeriType); err != nil {
-		t.Fatalf("cek jsonb galeri: %v", err)
+	// Galeri tersimpan ternormalisasi di business_photos dengan sort_order 1..n.
+	rows, err := pool.Query(ctx, `
+		SELECT url, sort_order FROM business_photos
+		WHERE business_id = $1 ORDER BY sort_order ASC`, businessID)
+	if err != nil {
+		t.Fatalf("query business_photos: %v", err)
 	}
-	if galeriType != "array" {
-		t.Errorf("galeri_foto jsonb_typeof = %q, want array", galeriType)
+	var urls []string
+	var orders []int
+	for rows.Next() {
+		var url string
+		var order int
+		if err := rows.Scan(&url, &order); err != nil {
+			t.Fatalf("scan business_photos: %v", err)
+		}
+		urls = append(urls, url)
+		orders = append(orders, order)
+	}
+	rows.Close()
+	if len(urls) != 2 || urls[0] != "https://cdn.example.com/1.jpg" || urls[1] != "https://cdn.example.com/2.jpg" {
+		t.Errorf("baris business_photos = %v, want urls galeri berurutan", urls)
+	}
+	if len(orders) != 2 || orders[0] != 1 || orders[1] != 2 {
+		t.Errorf("sort_order business_photos = %v, want [1 2]", orders)
 	}
 
 	// Kosongkan media & buka toko kembali.
@@ -85,8 +102,16 @@ func TestBusinessRepository_UpdateSettingsMediaAndStatus(t *testing.T) {
 		cleared.StatusToko != domain.StatusTokoOpen || cleared.TutupSampaiTanggal != nil {
 		t.Errorf("hasil clear media tidak sesuai: %+v", cleared)
 	}
+	var photoCount int
+	if err := pool.QueryRow(ctx,
+		`SELECT count(*) FROM business_photos WHERE business_id = $1`, businessID).Scan(&photoCount); err != nil {
+		t.Fatalf("hitung business_photos: %v", err)
+	}
+	if photoCount != 0 {
+		t.Errorf("galeri kosong harus menghapus semua business_photos, sisa %d", photoCount)
+	}
 
-	// Nil GaleriFoto tetap disimpan sebagai [] (bukan JSON null).
+	// Nil GaleriFoto berarti galeri kosong (tidak ada baris business_photos).
 	reloaded.GaleriFoto = nil
 	saved, err := repo.UpdateSettings(ctx, reloaded)
 	if err != nil {
@@ -228,6 +253,15 @@ func TestBusinessRepository_UpdateSettingsLocked(t *testing.T) {
 		*updated.FotoUtama != "https://cdn.example.com/locked.jpg" || len(updated.GaleriFoto) != 1 ||
 		updated.TutupSampaiTanggal == nil || *updated.TutupSampaiTanggal != "2026-12-31" {
 		t.Errorf("hasil UpdateSettingsLocked tidak sesuai: %+v", updated)
+	}
+	var lockedURL string
+	if err := pool.QueryRow(ctx, `
+		SELECT url FROM business_photos WHERE business_id = $1 AND sort_order = 1`,
+		businessID).Scan(&lockedURL); err != nil {
+		t.Fatalf("cek business_photos: %v", err)
+	}
+	if lockedURL != "https://cdn.example.com/locked-1.jpg" {
+		t.Errorf("business_photos url = %q", lockedURL)
 	}
 
 	// Error dari prepare membatalkan transaksi: tidak ada perubahan tersimpan.

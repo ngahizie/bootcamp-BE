@@ -132,6 +132,46 @@ func TestBusinessService_UpdateClearsMediaFields(t *testing.T) {
 	}
 }
 
+// TestBusinessService_UpdateOpenStatusClearsTutupSampai membuktikan
+// normalisasi constraint chk_business_status_tutup (#42): PUT status_toko=open
+// selalu mengosongkan tutup_sampai_tanggal, sedangkan status non-open
+// menyimpan tanggal yang dikirim.
+func TestBusinessService_UpdateOpenStatusClearsTutupSampai(t *testing.T) {
+	tutup := "2026-12-31"
+	store := &fakeBusinessStore{business: domain.Business{
+		ID: testBusinessID, Timezone: "Asia/Jakarta",
+		StatusToko: domain.StatusTokoClosed, TutupSampaiTanggal: &tutup,
+	}}
+	svc := NewBusinessService(store, &fakeActiveServiceLister{}, nil)
+	input := validBusinessInput()
+	input.StatusToko = strPtr("open")
+	input.TutupSampaiTanggal = strPtr(tutup)
+
+	updated, err := svc.UpdateAdminBusiness(context.Background(), testBusinessID, input)
+	if err != nil {
+		t.Fatalf("update status open: %v", err)
+	}
+	if updated.StatusToko != domain.StatusTokoOpen {
+		t.Errorf("status_toko = %q, want open", updated.StatusToko)
+	}
+	if updated.TutupSampaiTanggal != nil {
+		t.Errorf("status open harus mengosongkan tutup_sampai_tanggal, dapat %v", *updated.TutupSampaiTanggal)
+	}
+
+	// Status tidak dikirim (tetap closed dari current) + tutup baru: disimpan.
+	input = validBusinessInput()
+	input.TutupSampaiTanggal = strPtr(tutup)
+	updated, err = svc.UpdateAdminBusiness(context.Background(), testBusinessID, input)
+	if err != nil {
+		t.Fatalf("update tutup tanpa status: %v", err)
+	}
+	if updated.StatusToko != domain.StatusTokoClosed || updated.TutupSampaiTanggal == nil ||
+		*updated.TutupSampaiTanggal != tutup {
+		t.Errorf("status closed + tutup harus dipertahankan: status=%q tutup=%v",
+			updated.StatusToko, updated.TutupSampaiTanggal)
+	}
+}
+
 func TestBusinessService_UpdateMediaAndStatusRejectsInvalidInput(t *testing.T) {
 	tooMany := make([]string, 7)
 	for i := range tooMany {

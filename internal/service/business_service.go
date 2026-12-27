@@ -43,8 +43,9 @@ type ActiveServiceLister interface {
 // FotoUtama/GaleriFoto/StatusToko/TutupSampaiTanggal opsional: nil berarti
 // tidak diubah (nilai lama dipertahankan); string kosong pada FotoUtama atau
 // TutupSampaiTanggal berarti dikosongkan (null); array kosong pada GaleriFoto
-// berarti galeri dikosongkan. Slug dan timezone sengaja tidak ada di sini
-// karena tidak dapat diubah.
+// berarti galeri dikosongkan. StatusToko=open selalu mengosongkan
+// TutupSampaiTanggal (constraint chk_business_status_tutup). Slug dan timezone
+// sengaja tidak ada di sini karena tidak dapat diubah.
 type UpdateBusinessInput struct {
 	NamaUsaha            *string
 	Deskripsi            *string
@@ -152,7 +153,8 @@ func (s *BusinessService) UpdateAdminBusiness(ctx context.Context, businessID st
 
 // mergeBusinessMediaAndStatus menggabungkan field opsional foto/status pada
 // PUT /admin/business: field yang tidak dikirim (nil) mempertahankan nilai
-// lama dari current, sedangkan yang dikirim divalidasi ketat.
+// lama dari current, sedangkan yang dikirim divalidasi ketat. Galeri disimpan
+// ternormalisasi di tabel business_photos (urutan array = sort_order 1..n).
 func mergeBusinessMediaAndStatus(
 	business *domain.Business, current domain.Business, input UpdateBusinessInput, details map[string]string,
 ) {
@@ -189,6 +191,12 @@ func mergeBusinessMediaAndStatus(
 		business.TutupSampaiTanggal = current.TutupSampaiTanggal
 	} else {
 		business.TutupSampaiTanggal = validateTutupSampaiTanggal(*input.TutupSampaiTanggal, details)
+	}
+	// Constraint chk_business_status_tutup (#42): status open wajib
+	// tutup_sampai_tanggal NULL, jadi normalisasi PUT status_toko=open agar
+	// tanggal tutup ikut dikosongkan (bukan 23514 / 500).
+	if business.StatusToko == domain.StatusTokoOpen {
+		business.TutupSampaiTanggal = nil
 	}
 }
 

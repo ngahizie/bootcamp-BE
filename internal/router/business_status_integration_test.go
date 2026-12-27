@@ -142,16 +142,33 @@ func TestBusinessMediaAndStatusEndpoints_EndToEnd(t *testing.T) {
 	}
 
 	var dbFoto *string
-	var dbGaleri, dbStatus string
+	var dbStatus string
 	var dbTutup *string
 	if err := pool.QueryRow(ctx, `
-		SELECT foto_utama, galeri_foto::text, status_toko, tutup_sampai_tanggal::text
-		FROM businesses WHERE id = $1`, businessA).Scan(&dbFoto, &dbGaleri, &dbStatus, &dbTutup); err != nil {
+		SELECT foto_utama, status_toko, tutup_sampai_tanggal::text
+		FROM businesses WHERE id = $1`, businessA).Scan(&dbFoto, &dbStatus, &dbTutup); err != nil {
 		t.Fatalf("cek kolom DB: %v", err)
 	}
-	if dbFoto == nil || *dbFoto != foto || dbStatus != "closed" || dbTutup == nil || *dbTutup != tomorrow ||
-		!strings.Contains(dbGaleri, galeri[0]) {
-		t.Errorf("kolom DB tidak sesuai: foto=%v galeri=%s status=%s tutup=%v", dbFoto, dbGaleri, dbStatus, dbTutup)
+	if dbFoto == nil || *dbFoto != foto || dbStatus != "closed" || dbTutup == nil || *dbTutup != tomorrow {
+		t.Errorf("kolom DB tidak sesuai: foto=%v status=%s tutup=%v", dbFoto, dbStatus, dbTutup)
+	}
+	// Galeri tersimpan di tabel ternormalisasi business_photos (sort_order 1..n).
+	photoRows, err := pool.Query(ctx, `
+		SELECT url FROM business_photos WHERE business_id = $1 ORDER BY sort_order ASC`, businessA)
+	if err != nil {
+		t.Fatalf("query business_photos: %v", err)
+	}
+	var dbPhotos []string
+	for photoRows.Next() {
+		var url string
+		if err := photoRows.Scan(&url); err != nil {
+			t.Fatalf("scan business_photos: %v", err)
+		}
+		dbPhotos = append(dbPhotos, url)
+	}
+	photoRows.Close()
+	if len(dbPhotos) != 2 || dbPhotos[0] != galeri[0] || dbPhotos[1] != galeri[1] {
+		t.Errorf("business_photos DB = %v, want %v", dbPhotos, galeri)
 	}
 
 	// 3. PUT tanpa field media mempertahankan nilai lama.
@@ -190,13 +207,15 @@ func TestBusinessMediaAndStatusEndpoints_EndToEnd(t *testing.T) {
 		}
 	}
 
-	// 5. PUT mengosongkan media & membuka toko.
+	// 5. PUT mengosongkan media & membuka toko; status_toko=open menormalkan
+	// tutup_sampai_tanggal menjadi null walau klien mengirim tanggal (constraint
+	// chk_business_status_tutup #42).
 	rec = doRequest(t, handler, http.MethodPut, "/api/v1/admin/business",
 		marshalPayload(t, statusPayload(func(p map[string]any) {
 			p["foto_utama"] = ""
 			p["galeri_foto"] = []string{}
 			p["status_toko"] = "open"
-			p["tutup_sampai_tanggal"] = ""
+			p["tutup_sampai_tanggal"] = tomorrow
 		})), session, testOrigin)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("PUT clear media status %d body %s", rec.Code, rec.Body.String())
@@ -207,6 +226,22 @@ func TestBusinessMediaAndStatusEndpoints_EndToEnd(t *testing.T) {
 		if !strings.Contains(rec.Body.String(), want) {
 			t.Errorf("PUT clear tidak memuat %s: %s", want, rec.Body.String())
 		}
+	}
+	var normalizedTutup *string
+	if err := pool.QueryRow(ctx,
+		`SELECT tutup_sampai_tanggal::text FROM businesses WHERE id = $1`, businessA).Scan(&normalizedTutup); err != nil {
+		t.Fatalf("cek tutup_sampai_tanggal: %v", err)
+	}
+	if normalizedTutup != nil {
+		t.Errorf("status_toko=open harus mengosongkan tutup_sampai_tanggal, dapat %q", *normalizedTutup)
+	}
+	var photosAfterClear int
+	if err := pool.QueryRow(ctx,
+		`SELECT count(*) FROM business_photos WHERE business_id = $1`, businessA).Scan(&photosAfterClear); err != nil {
+		t.Fatalf("hitung business_photos: %v", err)
+	}
+	if photosAfterClear != 0 {
+		t.Errorf("galeri_foto=[] harus menghapus business_photos, sisa %d", photosAfterClear)
 	}
 
 	// 6. PATCH status: auth, CSRF, validasi.
