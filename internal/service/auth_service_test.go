@@ -16,7 +16,7 @@ import (
 const (
 	testUserID     = "11111111-1111-4111-8111-111111111111"
 	testBusinessID = "22222222-2222-4222-8222-222222222222"
-	testSecret     = "test-secret-yang-panjangnya-lebih-dari-32-byte"
+	testSecret     = "ganti-dengan-secret-uji-minimal-32-karakter"
 )
 
 type fakeUserStore struct {

@@ -274,7 +274,7 @@ func validateDatabaseURL(raw string) error {
 
 func isPlaceholderSecret(secret string) bool {
 	lower := strings.ToLower(secret)
-	placeholders := []string{"change-me", "changeme", "replace-me", "replace-with", "example", "dev-only"}
+	placeholders := []string{"change-me", "changeme", "replace-me", "replace-with", "example", "dev-only", "ganti-dengan"}
 	for _, marker := range placeholders {
 		if strings.Contains(lower, marker) {
 			return true
