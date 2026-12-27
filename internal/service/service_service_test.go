@@ -83,10 +83,10 @@ func TestServiceService_RejectsInvalidInput(t *testing.T) {
 		{"harga negatif", func(in *ServiceInput) { in.Harga = int64Ptr(-1) }, "harga"},
 		{"harga terlalu besar", func(in *ServiceInput) { in.Harga = int64Ptr(100_000_001) }, "harga"},
 		{"harga absen", func(in *ServiceInput) { in.Harga = nil }, "harga"},
-		{"durasi 3", func(in *ServiceInput) { in.DurasiMenit = intPtr(3) }, "durasi_menit"},
-		{"durasi 457", func(in *ServiceInput) { in.DurasiMenit = intPtr(457) }, "durasi_menit"},
+		{"durasi 0", func(in *ServiceInput) { in.DurasiMenit = intPtr(0) }, "durasi_menit"},
+		{"durasi negatif", func(in *ServiceInput) { in.DurasiMenit = intPtr(-13) }, "durasi_menit"},
 		{"durasi absen", func(in *ServiceInput) { in.DurasiMenit = nil }, "durasi_menit"},
-		{"durasi 485", func(in *ServiceInput) { in.DurasiMenit = intPtr(485) }, "durasi_menit"},
+		{"durasi 481", func(in *ServiceInput) { in.DurasiMenit = intPtr(481) }, "durasi_menit"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -28,7 +28,8 @@ const businessColumns = `id::text, slug, nama_usaha, deskripsi, alamat, link_gma
        to_char(jam_buka, 'HH24:MI'), to_char(jam_tutup, 'HH24:MI'),
        to_char(jam_istirahat_mulai, 'HH24:MI'),
        to_char(jam_istirahat_selesai, 'HH24:MI'),
-       enable_staff_selection, timezone, created_at, updated_at,
+       enable_staff_selection, category, booking_mode, timezone,
+       created_at, updated_at,
        foto_utama, status_toko, tutup_sampai_tanggal::text`
 
 const businessSelect = `SELECT ` + businessColumns + ` FROM businesses `
@@ -47,6 +48,9 @@ func (r *BusinessRepository) GetByID(ctx context.Context, businessID string) (do
 
 // UpdateSettings memperbarui pengaturan usaha dan mengganti seluruh set hari
 // libur dalam satu transaksi atomik, lalu mengembalikan data terbaru.
+// JamSlotTerblokir nil berarti jeda tambahan lama dipertahankan; non-nil
+// (termasuk kosong) mengganti seluruh set business_break_windows dalam
+// transaksi yang sama (issue #34).
 // Slug dan timezone tidak diubah. Usaha yang tidak ada menghasilkan
 // domain.ErrNotFound dan tidak ada baris yang berubah. Catatan: kolom reason
 // pada libur khusus tidak ada di kontrak API, sehingga penggantian set
@@ -91,6 +95,9 @@ func (r *BusinessRepository) UpdateSettingsLocked(
 		if err := loadPhotos(ctx, tx, &current); err != nil {
 			return err
 		}
+		if err := loadBreakWindows(ctx, tx, &current); err != nil {
+			return err
+		}
 		next, err := prepare(current)
 		if err != nil {
 			return err
@@ -133,11 +140,21 @@ func updateSettingsTx(ctx context.Context, tx pgx.Tx, business domain.Business) 
 	if err := replacePhotos(ctx, tx, business); err != nil {
 		return domain.Business{}, err
 	}
+	// JamSlotTerblokir nil berarti jeda lama dipertahankan; non-nil
+	// (termasuk kosong) mengganti seluruh set (issue #34).
+	if business.JamSlotTerblokir != nil {
+		if err := replaceBreakWindows(ctx, tx, business); err != nil {
+			return domain.Business{}, err
+		}
+	}
 	scanned.HariLiburRutin = business.HariLiburRutin
 	scanned.TanggalLiburKhusus = business.TanggalLiburKhusus
 	scanned.GaleriFoto = business.GaleriFoto
 	if scanned.GaleriFoto == nil {
 		scanned.GaleriFoto = []string{}
+	}
+	if err := loadBreakWindows(ctx, tx, &scanned); err != nil {
+		return domain.Business{}, err
 	}
 	return scanned, nil
 }
@@ -167,7 +184,7 @@ func (r *BusinessRepository) UpdateBusinessStatus(
 		}
 		if change.CancelBookingsDate != "" {
 			tag, err := tx.Exec(ctx, `
-				UPDATE bookings SET status = 'batal', updated_at = NOW()
+				UPDATE bookings SET status = 'batal', cancel_reason = 'store_closed', updated_at = NOW()
 				WHERE business_id = $1 AND tanggal = $2::date
 				  AND status IN ('menunggu', 'sedang_dilayani')`,
 				change.BusinessID, change.CancelBookingsDate)
@@ -188,6 +205,9 @@ func (r *BusinessRepository) UpdateBusinessStatus(
 			return err
 		}
 		if err := loadPhotos(ctx, tx, &scanned); err != nil {
+			return err
+		}
+		if err := loadBreakWindows(ctx, tx, &scanned); err != nil {
 			return err
 		}
 		updated = scanned
@@ -213,26 +233,31 @@ func (r *BusinessRepository) getOne(ctx context.Context, query string, arg strin
 	if err := loadPhotos(ctx, r.pool, &business); err != nil {
 		return domain.Business{}, err
 	}
+	if err := loadBreakWindows(ctx, r.pool, &business); err != nil {
+		return domain.Business{}, err
+	}
 	return business, nil
 }
 
 func scanBusiness(row pgx.Row) (domain.Business, error) {
 	var business domain.Business
-	var status string
+	var bookingMode, status string
 	err := row.Scan(
 		&business.ID, &business.Slug, &business.NamaUsaha, &business.Deskripsi,
 		&business.Alamat, &business.LinkGmaps, &business.NoWA,
 		&business.JamBuka, &business.JamTutup,
 		&business.JamIstirahatMulai, &business.JamIstirahatSelesai,
-		&business.EnableStaffSelection, &business.Timezone,
-		&business.CreatedAt, &business.UpdatedAt,
+		&business.EnableStaffSelection, &business.Category, &bookingMode,
+		&business.Timezone, &business.CreatedAt, &business.UpdatedAt,
 		&business.FotoUtama, &status, &business.TutupSampaiTanggal,
 	)
 	if err != nil {
 		return domain.Business{}, err
 	}
+	business.BookingMode = domain.BookingMode(bookingMode)
 	business.HariLiburRutin = []int{}
 	business.TanggalLiburKhusus = []string{}
+	business.JamSlotTerblokir = []string{}
 	business.GaleriFoto = []string{}
 	business.StatusToko = domain.StatusToko(status)
 	if business.StatusToko == "" {
@@ -349,6 +374,50 @@ func replaceHolidays(ctx context.Context, tx pgx.Tx, business domain.Business) e
 			INSERT INTO business_special_holidays (business_id, holiday_date) VALUES ($1, $2::date)`,
 			business.ID, holidayDate); err != nil {
 			return fmt.Errorf("insert special holiday: %w", err)
+		}
+	}
+	return nil
+}
+
+// loadBreakWindows mengisi jeda tambahan "HH:MM-HH:MM" terurut jam mulai
+// dari business_break_windows (issue #34).
+func loadBreakWindows(ctx context.Context, querier database.Querier, business *domain.Business) error {
+	rows, err := querier.Query(ctx, `
+		SELECT to_char(jam_mulai, 'HH24:MI') || '-' || to_char(jam_selesai, 'HH24:MI')
+		FROM business_break_windows
+		WHERE business_id = $1 ORDER BY jam_mulai ASC, jam_selesai ASC`, business.ID)
+	if err != nil {
+		return fmt.Errorf("query break windows: %w", err)
+	}
+	defer rows.Close()
+	business.JamSlotTerblokir = []string{}
+	for rows.Next() {
+		var window string
+		if err := rows.Scan(&window); err != nil {
+			return fmt.Errorf("scan break window: %w", err)
+		}
+		business.JamSlotTerblokir = append(business.JamSlotTerblokir, window)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate break windows: %w", err)
+	}
+	return nil
+}
+
+// replaceBreakWindows mengganti seluruh jeda tambahan usaha dalam transaksi
+// pemanggil. Validasi format/overlap sudah dilakukan service; exclusion
+// constraint DB adalah jaminan terakhir.
+func replaceBreakWindows(ctx context.Context, tx pgx.Tx, business domain.Business) error {
+	if _, err := tx.Exec(ctx,
+		`DELETE FROM business_break_windows WHERE business_id = $1`, business.ID); err != nil {
+		return fmt.Errorf("delete break windows: %w", err)
+	}
+	for _, window := range business.JamSlotTerblokir {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO business_break_windows (business_id, jam_mulai, jam_selesai)
+			VALUES ($1, $2::time, $3::time)`,
+			business.ID, window[:5], window[6:]); err != nil {
+			return fmt.Errorf("insert break window: %w", err)
 		}
 	}
 	return nil

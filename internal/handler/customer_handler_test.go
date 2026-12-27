@@ -137,7 +137,7 @@ func TestCustomerListBookingsOwnHistoryAndLimitClamp(t *testing.T) {
 	body := rec.Body.String()
 	for _, want := range []string{`"kode_booking":"INV-AAAAAA"`, `"business_slug":"barber-a"`,
 		`"nama_usaha":"Barber A"`, `"waktu_mulai":"2026-12-28T10:00:00"`, `"limit":100`,
-		`"booking_mode":null`, `"jumlah_tamu":null`, `"expires_at":null`,
+		`"booking_mode":"time_slot"`, `"jumlah_tamu":null`, `"expires_at":null`,
 		`"cancel_reason":null`, `"bookings":[`, `"offset":5`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("body tidak memuat %s: %s", want, body)

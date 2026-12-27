@@ -228,11 +228,14 @@ Semua env dibaca & divalidasi di `internal/config` saat startup; aplikasi gagal 
 | `BOOKING_BUFFER_MINUTES` | tidak | `15` | Buffer minimal sebelum slot hari ini |
 | `SLOT_GRANULARITY_MINUTES` | tidak | `15` | Langkah kandidat slot (kelipatan 5, 5..60) |
 | `RATE_LIMIT_BOOKING_PER_MIN` | tidak | `10` | Per IP untuk `POST /bookings` |
-| `RATE_LIMIT_LOGIN_PER_MIN` | tidak | `5` | Per IP untuk `POST /auth/login` |
+| `RATE_LIMIT_LOGIN_PER_MIN` | tidak | `5` | Kegagalan login per IP+identifier (admin/pelanggan/Google) + register per IP; agregat kegagalan per IP 6× nilai ini |
 | `RATE_LIMIT_SLOTS_PER_MIN` | tidak | `60` | Per IP untuk `GET slots` |
 | `RATE_LIMIT_TICKET_PER_MIN` | tidak | `30` | Per IP untuk `GET ticket` |
+feat/38-pagination-rate-limit
 | `RATE_LIMIT_DIRECTORY_PER_MIN` | tidak | `60` | Per IP untuk `GET /api/v1/public/businesses` (direktori UMKM) |
 | `TRUSTED_PROXIES` | tidak | kosong | CIDR proxy tepercaya untuk `X-Forwarded-For`; kosong = pakai RemoteAddr |
+| `TRUSTED_PROXIES` | tidak | kosong | CIDR reverse proxy sendiri untuk `X-Forwarded-For`, atau token `vercel` khusus deployment Vercel; kosong = pakai RemoteAddr; `/0` ditolak |
+main
 | `LOG_LEVEL` | tidak | `info` | `debug`/`info`/`warn`/`error` |
 | `DB_MAX_CONNS` | tidak | `10` | Ukuran pool pgx; Vercel `1` (transaction pooler Supabase 6543), Railway ±`5`, lokal `10` |
 
@@ -268,11 +271,12 @@ Semua env dibaca & divalidasi di `internal/config` saat startup; aplikasi gagal 
 - Aplikasi **tidak** menjalankan migrasi otomatis saat start; gunakan `make migrate-up` / CLI `migrate` dengan `DATABASE_URL`.
 - Seeder `cmd/seed` idempotent (`ON CONFLICT DO NOTHING` / upsert deterministik), menolak berjalan jika `APP_ENV=production`.
 - Seed booking dibuat relatif terhadap tanggal hari ini WIB, bebas bentrok, dan mencakup variasi status; tanggal libur seed (Senin) tidak boleh membuat data bentrok.
+- Skrip UAT backend `scripts/uat.sh` (target `make uat`) menjalankan alur end-to-end terhadap server lokal ber-DB dummy: healthz, profil publik, slot, booking online, tiket (WA masked), login admin + cookie, antrean, PATCH status, cancel → slot kembali, walk-in tanpa WA, libur khusus, toggle layanan, dan 401 tanpa cookie. Hasil UAT dicatat di `docs/uat-report.md`.
 - Detail data seed ada di `database.md` §8.
 
 ## 10. Makefile Target
 
-File `Makefile` sudah tersedia (issue #3). Target `test` dan `migrate-*` memuat `.env` lokal bila ada, lalu memakai `TEST_DATABASE_URL`/`DATABASE_URL`. Target `seed` baru berfungsi setelah `cmd/seed` dibuat di issue #14, dan `vuln` butuh `govulncheck` terpasang. Lihat isi `Makefile` untuk perintah persisnya.
+File `Makefile` sudah tersedia (issue #3). Target `test` dan `migrate-*` memuat `.env` lokal bila ada, lalu memakai `TEST_DATABASE_URL`/`DATABASE_URL`. Target `seed` menjalankan seeder demo (`cmd/seed`), target `uat` menjalankan `scripts/uat.sh` terhadap server lokal, dan `vuln` butuh `govulncheck` terpasang. Lihat isi `Makefile` untuk perintah persisnya.
 
 ## 11. Konvensi Penamaan File & Kode
 

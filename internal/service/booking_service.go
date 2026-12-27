@@ -44,6 +44,8 @@ type CreateBookingInput struct {
 	NamaPelanggan *string
 	NoWA          *string
 	Catatan       *string
+	// JumlahTamu opsional (1-50), terutama untuk table_capacity.
+	JumlahTamu *int
 }
 
 // QueueResult adalah data response GET /admin/bookings (api-contract §4.1).
@@ -174,6 +176,9 @@ func (s *BookingService) createBooking(
 			whatsapp = &normalized
 		}
 	}
+	if input.JumlahTamu != nil && (*input.JumlahTamu < 1 || *input.JumlahTamu > 50) {
+		details["jumlah_tamu"] = "jumlah_tamu harus 1 sampai 50"
+	}
 	if len(details) > 0 {
 		return domain.Booking{}, &domain.ValidationError{Details: details}
 	}
@@ -192,9 +197,17 @@ func (s *BookingService) createBooking(
 		NoWA:          whatsapp,
 		Catatan:       note,
 		Sumber:        source,
+		JumlahTamu:    input.JumlahTamu,
+		Now:           now,
 		Validate: func(business domain.Business, service domain.Service) error {
 			if !service.IsActive {
 				return domain.ErrServiceInactive
+			}
+			if input.JumlahTamu != nil && service.MaxGuests != nil &&
+				*input.JumlahTamu > *service.MaxGuests {
+				return &domain.ValidationError{Details: map[string]string{
+					"jumlah_tamu": "jumlah_tamu melebihi kapasitas per meja layanan ini",
+				}}
 			}
 			location, err := businessLocation(business.Timezone)
 			if err != nil {
@@ -211,6 +224,7 @@ func (s *BookingService) createBooking(
 				Now:                    now,
 				GranularityMinutes:     s.granularity,
 				BufferMinutes:          s.buffer,
+				BookingMode:            business.BookingMode,
 			})
 		},
 		GenerateCode: s.codeGen.Generate,

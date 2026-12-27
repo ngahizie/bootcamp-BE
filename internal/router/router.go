@@ -34,6 +34,11 @@ func New(deps Dependencies) http.Handler {
 	r.Use(middleware.RequestLogger(deps.Logger))
 	r.Use(middleware.Recovery(deps.Logger))
 
+	proxyTrust := middleware.ProxyTrust{
+		Prefixes: deps.Config.TrustedProxies,
+		Vercel:   deps.Config.TrustedProxyVercel,
+	}
+
 	health := handler.NewHealthHandler(deps.DB, deps.Config.AppTimezone, deps.Logger)
 	r.Get("/healthz", health.ServeHTTP)
 
@@ -104,18 +109,18 @@ func New(deps Dependencies) http.Handler {
 		r.With(middleware.RateLimit(deps.Config.RateLimitDirectoryPerMin, deps.Config.TrustedProxies)).
 			Get("/api/v1/public/businesses", directoryHandler.List)
 		// Daftar slot kosong publik, rate limit per IP (issue #13).
-		r.With(middleware.RateLimit(deps.Config.RateLimitSlotsPerMin, deps.Config.TrustedProxies)).
+		r.With(middleware.RateLimit(deps.Config.RateLimitSlotsPerMin, proxyTrust)).
 			Get("/api/v1/businesses/{slug}/slots", slotHandler.ListSlots)
 		// Booking online publik atomik, rate limit per IP (issue #13).
-		r.With(middleware.RateLimit(deps.Config.RateLimitBookingPerMin, deps.Config.TrustedProxies)).
+		r.With(middleware.RateLimit(deps.Config.RateLimitBookingPerMin, proxyTrust)).
 			Post("/api/v1/bookings", publicBookingHandler.CreateBooking)
 		// Tiket & status antrean publik berdasarkan kode booking (capability
 		// token), rate limit per IP (issue #13).
-		r.With(middleware.RateLimit(deps.Config.RateLimitTicketPerMin, deps.Config.TrustedProxies)).
+		r.With(middleware.RateLimit(deps.Config.RateLimitTicketPerMin, proxyTrust)).
 			Get("/api/v1/bookings/{kode_booking}", ticketHandler.GetTicket)
 
 		r.Route("/api/v1/auth", func(r chi.Router) {
-			r.With(middleware.LoginRateLimit(deps.Config.RateLimitLoginPerMin, deps.Config.TrustedProxies)).
+			r.With(middleware.LoginRateLimit(deps.Config.RateLimitLoginPerMin, proxyTrust)).
 				Post("/login", authHandler.Login)
 			r.With(middleware.Auth(authService)).Get("/me", authHandler.Me)
 			r.With(
@@ -128,13 +133,14 @@ func New(deps Dependencies) http.Handler {
 		// mutasi dengan Origin asing (method aman lolos di middleware).
 		// Auth pelanggan publik (issue #33): cookie customer_session
 		// terpisah dari admin; mutasi ber-cookie dilindungi CSRFOrigin,
-		// endpoint kredensial di-rate-limit per IP seperti login admin.
+		// register di-rate-limit per IP; login pelanggan/Google memakai
+		// LoginRateLimit kegagalan per IP+identifier seperti login admin (#48).
 		r.Route("/api/v1/public/customers", func(r chi.Router) {
-			r.With(middleware.RateLimit(deps.Config.RateLimitLoginPerMin, deps.Config.TrustedProxies)).
+			r.With(middleware.RateLimit(deps.Config.RateLimitLoginPerMin, proxyTrust)).
 				Post("/register", customerHandler.Register)
-			r.With(middleware.RateLimit(deps.Config.RateLimitLoginPerMin, deps.Config.TrustedProxies)).
+			r.With(middleware.LoginRateLimit(deps.Config.RateLimitLoginPerMin, proxyTrust)).
 				Post("/login", customerHandler.Login)
-			r.With(middleware.RateLimit(deps.Config.RateLimitLoginPerMin, deps.Config.TrustedProxies)).
+			r.With(middleware.LoginRateLimit(deps.Config.RateLimitLoginPerMin, proxyTrust)).
 				Post("/google", customerHandler.GoogleLogin)
 			r.With(middleware.CustomerAuth(customerService)).Get("/me", customerHandler.Me)
 			r.With(middleware.CustomerAuth(customerService)).Get("/bookings", customerHandler.ListBookings)

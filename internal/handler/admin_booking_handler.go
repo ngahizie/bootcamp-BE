@@ -48,6 +48,10 @@ type adminBookingResponse struct {
 	Catatan       *string               `json:"catatan"`
 	Status        string                `json:"status"`
 	Sumber        string                `json:"sumber"`
+	BookingMode   string                `json:"booking_mode"`
+	JumlahTamu    *int                  `json:"jumlah_tamu"`
+	ExpiresAt     *string               `json:"expires_at"`
+	CancelReason  *string               `json:"cancel_reason"`
 	Service       publicServiceResponse `json:"service"`
 	CreatedAt     string                `json:"created_at"`
 	UpdatedAt     string                `json:"updated_at"`
@@ -65,14 +69,13 @@ func toAdminBookingResponse(booking domain.Booking) adminBookingResponse {
 		Catatan:       booking.Catatan,
 		Status:        string(booking.Status),
 		Sumber:        string(booking.Sumber),
-		Service: publicServiceResponse{
-			ID:          booking.Service.ID,
-			NamaLayanan: booking.Service.NamaLayanan,
-			Harga:       booking.Service.Harga,
-			DurasiMenit: booking.Service.DurasiMenit,
-		},
-		CreatedAt: booking.CreatedAt.Format(time.RFC3339),
-		UpdatedAt: booking.UpdatedAt.Format(time.RFC3339),
+		BookingMode:   bookingModeOrDefault(booking.BookingMode),
+		JumlahTamu:    booking.JumlahTamu,
+		ExpiresAt:     formatExpiresAt(booking.ExpiresAt),
+		CancelReason:  formatCancelReason(booking.CancelReason),
+		Service:       toPublicServiceResponse(booking.Service),
+		CreatedAt:     booking.CreatedAt.Format(time.RFC3339),
+		UpdatedAt:     booking.UpdatedAt.Format(time.RFC3339),
 	}
 }
 
@@ -134,6 +137,7 @@ type walkInRequest struct {
 	NamaPelanggan *string `json:"nama_pelanggan"`
 	NoWA          *string `json:"no_wa"`
 	Catatan       *string `json:"catatan"`
+	JumlahTamu    *int    `json:"jumlah_tamu"`
 }
 
 // CreateWalkIn melayani POST /api/v1/admin/bookings/walk-in (§4.2).
@@ -157,6 +161,7 @@ func (h *AdminBookingHandler) CreateWalkIn(w http.ResponseWriter, r *http.Reques
 			NamaPelanggan: req.NamaPelanggan,
 			NoWA:          req.NoWA,
 			Catatan:       req.Catatan,
+			JumlahTamu:    req.JumlahTamu,
 		})
 	if err != nil {
 		writeServiceError(w, r, h.logger, err)

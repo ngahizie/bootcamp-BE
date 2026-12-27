@@ -33,10 +33,15 @@ type SlotEngineInput struct {
 	// engine menyaring sendiri status yang mengunci slot.
 	Bookings []domain.BookedInterval
 	Now      time.Time
-	// GranularityMinutes adalah langkah kandidat mulai jam_buka.
+	// GranularityMinutes adalah langkah kandidat; mulai slot sejajar
+	// kelipatan nilai ini sejak tengah malam (issue #34).
 	GranularityMinutes int
 	// BufferMinutes adalah jarak minimal jam_mulai dari Now untuk hari ini.
 	BufferMinutes int
+	// BookingMode table_capacity memakai semantik kedatangan yang sama
+	// dengan guard booking: kandidat mulai sebelum jam tutup dan di luar
+	// istirahat, jam_selesai = mulai + durasi boleh melewati jam tutup.
+	BookingMode domain.BookingMode
 }
 
 // SlotEngineResult adalah hasil perhitungan slot satu tanggal.
@@ -48,7 +53,9 @@ type SlotEngineResult struct {
 }
 
 // ComputeSlots menghitung slot kosong satu layanan pada satu tanggal
-// mengikuti prd.md §4.1: kandidat jam_buka + k*granularitas yang seluruh
+// mengikuti prd.md §4.1 dan issue #34: kandidat mulai sejajar kelipatan
+// granularitas sejak tengah malam (default 15 menit: 09:00, 09:15, ...)
+// yang seluruh
 // rentang half-open-nya berada di dalam jam operasional, tidak memotong
 // jam istirahat, tidak beririsan booking aktif, dan untuk hari ini
 // memenuhi buffer dari Now. Hari libur menghasilkan IsHoliday=true dan
@@ -83,10 +90,31 @@ func ComputeSlots(input SlotEngineInput) (SlotEngineResult, error) {
 		return result, nil
 	}
 
-	for start := window.openMinutes; start+input.ServiceDurationMinutes <= window.closeMinutes; start += input.GranularityMinutes {
+	// Kandidat pertama adalah kelipatan granularitas pertama >= jam_buka,
+	// sehingga booking yang selesai di tengah kelipatan (mis. 09:15+13
+	// menit selesai 09:28) membuat slot berikutnya mulai 09:30 (issue #34).
+	// Batas loop memakai jam mulai < jam tutup: mode meja (#43) memeriksa
+	// jam kedatangan saja, sedangkan mode antrean memutus loop di bawah
+	// bila jam selesai melewati jam tutup.
+	firstStart := window.openMinutes
+	if rem := firstStart % input.GranularityMinutes; rem != 0 {
+		firstStart += input.GranularityMinutes - rem
+	}
+	for start := firstStart; start < window.closeMinutes; start += input.GranularityMinutes {
 		end := start + input.ServiceDurationMinutes
-		if window.overlapsBreak(start, end) {
-			continue
+		if input.BookingMode == domain.BookingModeTableCapacity {
+			// Samakan dengan ValidateBookingWindow mode meja: yang
+			// diperiksa jam kedatangan, bukan durasi kaku jam_selesai.
+			if window.overlapsBreak(start, start+1) {
+				continue
+			}
+		} else {
+			if end > window.closeMinutes {
+				break
+			}
+			if window.overlapsBreak(start, end) {
+				continue
+			}
 		}
 		if overlapsActiveBooking(start, end, input.Bookings) {
 			continue
@@ -111,6 +139,7 @@ type operationalWindow struct {
 	closeMinutes int
 	breakStart   *int
 	breakEnd     *int
+	extraBreaks  [][2]int // jeda tambahan issue #34, menit sejak 00:00
 }
 
 // parseOperationalWindow mem-parse tanggal, zona waktu, dan jam operasional
@@ -163,6 +192,13 @@ func parseOperationalWindow(business domain.Business, date string) (operationalW
 		}
 		window.breakStart = &breakStart
 		window.breakEnd = &breakEnd
+	}
+	for _, raw := range business.JamSlotTerblokir {
+		start, end, ok := parseBreakRange(raw)
+		if !ok {
+			return operationalWindow{}, fmt.Errorf("jam_slot_terblokir usaha tidak valid: %q", raw)
+		}
+		window.extraBreaks = append(window.extraBreaks, [2]int{start, end})
 	}
 	return window, nil
 }
@@ -229,14 +265,20 @@ func (w operationalWindow) meetsBuffer(startMinutes int, now time.Time, bufferMi
 	return !slotStart.Before(threshold)
 }
 
-// overlapsBreak melaporkan irisan half-open [start,end) dengan jam istirahat.
-// Slot yang selesai tepat saat istirahat mulai, atau mulai tepat saat
-// istirahat selesai, tidak beririsan.
+// overlapsBreak melaporkan irisan half-open [start,end) dengan jam
+// istirahat utama atau jeda tambahan (issue #34). Slot yang selesai tepat
+// saat jeda mulai, atau mulai tepat saat jeda selesai, tidak beririsan.
 func (w operationalWindow) overlapsBreak(start, end int) bool {
-	if w.breakStart == nil || w.breakEnd == nil {
-		return false
+	if w.breakStart != nil && w.breakEnd != nil &&
+		overlaps(start, end, *w.breakStart, *w.breakEnd) {
+		return true
 	}
-	return overlaps(start, end, *w.breakStart, *w.breakEnd)
+	for _, extra := range w.extraBreaks {
+		if overlaps(start, end, extra[0], extra[1]) {
+			return true
+		}
+	}
+	return false
 }
 
 // overlapsActiveBooking melaporkan irisan half-open dengan booking berstatus

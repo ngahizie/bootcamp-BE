@@ -42,6 +42,8 @@ Referensi standar terbaru yang dirujuk (dicek 23 Desember 2026):
 | **A09 Security Logging & Alerting Failures** | `slog` JSON + `request_id`; event keamanan (login sukses/gagal, authz gagal, rate limit, konflik booking, ubah status); tanpa PII/secret; `500` dicatat lengkap di server, generik ke client; health check; rencana alert | Log redaction test/review; event checklist; monitoring deploy |
 | **A10 Mishandling of Exceptional Conditions** | Panic recovery; error mapping terpusat; fail-closed (config invalid → gagal start; DB error → 500 generik; auth error → 401); batas body/ukuran input; HTTP timeouts; context cancel/timeout; error DB tidak bocor; transaksi rollback | Handler error-path tests, panic test, body limit test, timeout config test |
 
+Status issue #13/#48: rate limiting §6.1 (termasuk login per IP+identifier dan resolusi trusted proxy/Vercel) terimplementasi dan teruji regresi §9; pemetaan A01–A10 di atas dan NIST CSF 2.0 §10 adalah kontrol yang sudah berjalan di kode, bukan klaim "aman" — pentest akhir tetap issue #15, dan batas in-memory multi-instance dicatat di ADR-009.
+
 ## 3. Autentikasi & Sesi Admin
 
 1. **Password hashing:** Argon2id via `golang.org/x/crypto/argon2`; parameter minimum OWASP m=19456 (19 MiB), t=2, p=1; salt acak 16 byte (`crypto/rand`), hash 32 byte; simpan sebagai PHC string `$argon2id$v=19$m=19456,t=2,p=1$<salt-b64>$<hash-b64>` di `users.password_hash`; verifikasi constant-time (`subtle.ConstantTimeCompare`). Password minimal 8 karakter, maks 128 byte; tolak password > batas sebelum hashing.
@@ -50,7 +52,7 @@ Referensi standar terbaru yang dirujuk (dicek 23 Desember 2026):
 4. **Cookie sesi:** nama `admin_session`; `HttpOnly`; `Secure` di production/HTTPS; `SameSite=Lax` default (ubah ke `None` hanya jika FE/BE beda site dan `Secure=true`); `Path=/`; `MaxAge` = `JWT_EXPIRES_HOURS`. Jangan taruh token di localStorage/sessionStorage (keputusan ADR-003).
 5. **CSRF:** untuk semua request mutasi dengan cookie auth, middleware `CSRFOrigin` wajib membandingkan `Origin` (fallback `Referer`) dengan `CORS_ALLOWED_ORIGINS`; tolak `403 FORBIDDEN` jika tidak cocok/tidak ada. `SameSite` adalah defense-in-depth, bukan pengganti.
 6. **Logout:** expire cookie (`MaxAge=-1`, `Expires` lampau). Karena JWT stateless, token tetap valid sampai exp jika dicuri; revocation list/refresh token adalah OD-04 (belum MVP).
-7. **Rate limit login:** 5 percobaan/menit/IP → `429 RATE_LIMITED` + `Retry-After`.
+7. **Rate limit login:** 5 kegagalan/menit per IP+identifier (issue #48, §6.1) → `429 RATE_LIMITED` + `Retry-After`; login sukses tidak mengonsumsi kuota dan me-reset kegagalan identifier itu.
 8. **Akun demo:** hanya di seeder non-production; `cmd/seed` wajib menolak `APP_ENV=production`.
 
 ## 4. Otorisasi & Isolasi Multi-Tenant
@@ -86,7 +88,7 @@ Referensi standar terbaru yang dirujuk (dicek 23 Desember 2026):
   - `catatan`: opsional, maks 250 karakter; trim; kosong → NULL.
   - `nama_layanan`: trim, 1–120.
   - `harga`: integer 0..100.000.000; tolak desimal/string.
-  - `durasi_menit`: integer 5..480 kelipatan 5.
+  - `durasi_menit`: integer 1..480 (fleksibel, issue #34).
   - `link_gmaps`: null atau `https://` + host allowlist (`maps.google.com`, `www.google.com`, `google.com`, `maps.app.goo.gl`, `goo.gl`); tolak `javascript:`, `data:`, `file:`, host lain, userinfo (`@`).
   - `hari_libur_rutin`: array integer unik 0..6 maks 7; `tanggal_libur_khusus`: array string `YYYY-MM-DD` valid unik (parse ketat; tolak tanggal tidak valid).
   - `tanggal` & `jam_mulai`: parse format ketat; tolak tanggal lampau/format aneh.
@@ -102,13 +104,17 @@ Referensi standar terbaru yang dirujuk (dicek 23 Desember 2026):
 | Endpoint | Batas | Response |
 |---|---|---|
 | `POST /api/v1/bookings` | 10 req/menit/IP | 429 `RATE_LIMITED` + `Retry-After` |
-| `POST /api/v1/auth/login` | 5 req/menit/IP | 429 + `Retry-After` |
+| `POST /api/v1/auth/login` (admin) | 5 kegagalan/menit per IP+email | 429 + `Retry-After` |
+| `POST /api/v1/public/customers/login` | 5 kegagalan/menit per IP+identifier | 429 + `Retry-After` |
+| `POST /api/v1/public/customers/google` | 5 kegagalan/menit/IP (tanpa identifier di body) | 429 + `Retry-After` |
+| `POST /api/v1/public/customers/register` | 5 req/menit/IP | 429 + `Retry-After` |
 | `GET /api/v1/businesses/:slug/slots` | 60 req/menit/IP | 429 + `Retry-After` |
 | `GET /api/v1/bookings/:kode` | 30 req/menit/IP | 429 + `Retry-After` |
 | Batas domain | maks 3 booking aktif per `(business_id, tanggal, no_wa)` | 429 `RATE_LIMITED` |
-- Implementasi MVP: in-memory per-IP (`golang.org/x/time/rate` + map dengan cleanup berkala + mutex) — batas: hanya per instance; dokumentasikan jika multi-instance butuh Redis/shared store.
-- **IP klien:** jangan pernah percaya `X-Forwarded-For` mentah. Hanya pakai header itu jika `RemoteAddr` termasuk `TRUSTED_PROXIES` (CIDR); ambil hop paling kanan yang bukan proxy tepercaya. Jika `TRUSTED_PROXIES` kosong → pakai `RemoteAddr`.
-- Kunci map rate limit wajib dibatasi/di-cleanup agar tidak jadi vektor memory exhaustion (hapus entry idle).
+- Implementasi: token bucket in-memory (`golang.org/x/time/rate`, burst = batas, refill batas token/menit) + map berkunci dengan mutex, satu limiter per endpoint. Map dibatasi 10.000 entry per endpoint (kunci baru di atas batas berbagi bucket overflow) dan entry idle yang tokennya penuh dibersihkan berkala, agar spoof IP/identifier acak tidak menjadi vektor memory exhaustion. Batas: **hanya per instance proses** — restart mengosongkan kuota dan instance paralel masing-masing punya kuota sendiri; multi-instance butuh shared store (follow-up Redis, ADR-009 di `decisions.md`).
+- **Login per IP+identifier (issue #48):** kunci utama adalah IP + identifier ternormalisasi (email lowercase; telepon `08`/`+62`/`628` menjadi satu; identifier di-hash SHA-256 sebelum jadi kunci map agar PII tidak tersimpan). Hanya respons `401` yang mengonsumsi token; login sukses tidak mengonsumsi kuota dan me-reset kegagalan identifier itu, sehingga pengguna berbeda di IP bersama (NAT kampus/kantor, UAT satu jaringan) tidak saling memblokir dan salah ketik berkala tidak menumpuk. Keseimbangan anti-brute-force: batas agregat kegagalan per IP sebesar 6× batas identifier (default 30 kegagalan/menit/IP) tetap memotong password spraying lintas akun dari satu IP, dan percobaan konkuren menahan slot sehingga tidak bisa melewati batas bersama-sama. Respons `400`/`413`/`415` (ditolak sebelum cek kredensial) hanya mengonsumsi batas agregat; `5xx` tidak mengonsumsi apa pun. Residual: identifier email dan telepon untuk akun yang sama adalah kunci berbeda (jatah efektif 2× per akun, tetap di bawah batas agregat IP), dan penyerang terdistribusi banyak IP tidak tertahan limiter ini (butuh CAPTCHA/lockout akun/shared store di luar MVP).
+- **IP klien:** jangan pernah percaya `X-Forwarded-For` mentah. Hanya pakai header itu jika `RemoteAddr` termasuk `TRUSTED_PROXIES` (CIDR reverse proxy milik sendiri); ambil hop paling kanan yang bukan proxy tepercaya, dan hop rusak di posisi itu gagal tertutup ke `RemoteAddr`. Jika `TRUSTED_PROXIES` kosong → pakai `RemoteAddr`. CIDR `/0` (percaya semua) ditolak config.
+- **Vercel:** CIDR edge Vercel tidak stabil untuk didaftar, dan Vercel menimpa `X-Forwarded-For`/`x-real-ip` dengan IP klien serta tidak meneruskan nilai eksternal (fungsi hanya bisa dicapai lewat proxy Vercel). Konfigurasi yang benar di Vercel adalah opt-in eksplisit `TRUSTED_PROXIES=vercel` — bukan `0.0.0.0/0` dan bukan kosong (kosong membuat semua klien berbagi bucket `RemoteAddr` internal). Token `vercel` **hanya** boleh diset di deployment Vercel; di Railway/lokal/direct header yang sama bisa dipalsukan, jadi di sana pakai CIDR proxy sendiri atau kosongkan. Tanpa opt-in ini header platform diabaikan total.
 
 ### 6.2 Security Headers (semua response)
 - `X-Content-Type-Options: nosniff`
@@ -151,7 +157,7 @@ Referensi standar terbaru yang dirujuk (dicek 23 Desember 2026):
   selama telepon bukan bukti kepemilikan.
 - Residual risk telepon: nomor telepon bisa di-squatting lewat register
   karena belum ada verifikasi OTP (di luar scope MVP). Mitigasi saat ini:
-  rate limit register/login per IP dan login Google tidak bergantung
+  rate limit register per IP, kegagalan login per IP+identifier (§6.1), dan login Google tidak bergantung
   telepon. Verifikasi OTP adalah follow-up sebelum telepon dipakai
   sebagai bukti kepemilikan apa pun.
 - Ganti email/telepon lewat `PATCH /customers/me` wajib re-auth
@@ -227,6 +233,18 @@ Setiap fitur wajib menambah tes regresi keamanan yang relevan. Secara keseluruha
    - Cakupan: OWASP WSTG, OWASP Top 10:2025, otorisasi/IDOR, race condition booking, rate limit, session/cookie/CSRF, error handling, dependency scan, fuzzing ringan input JSON/query.
    - Output: laporan temuan (severity, bukti reproduksi langkah), issue remediation, retest bukti perbaikan.
    - Dilarang melakukan DoS berat/scraping data nyata; gunakan beban terbatas.
+
+### 9.1 Status Bukti Tes (Issue #13/#48)
+
+| Kategori §9 | Bukti tes otomatis |
+|---|---|
+| Auth/sesi/cookie/CSRF | `internal/service/auth_service_test.go` (pesan seragam, expired/tampered/alg-none/RS256), `internal/handler/auth_handler_test.go` + `customer_handler_test.go` (cookie flags, token tidak di body, log/error tidak bocor), `internal/middleware/auth_test.go` + `origin_test.go` (401 tanpa cookie, Origin asing 403, loopback opt-in) |
+| IDOR multi-tenant | `internal/router/security_regression_integration_test.go` (2 tenant + 2 admin: GET business/services/bookings, PUT business, POST services), `business_services_integration_test.go` (PUT/toggle layanan tenant lain 404), `bookings_integration_test.go` (PATCH booking/walk-in tenant lain), `business_status_integration_test.go` (status tenant lain tidak tersentuh) |
+| Input/injection | `internal/handler/decode_test.go` (body >1 MB 413, field unknown, JSON ganda, tipe salah), `public_booking_integration_test.go` (WA invalid/tipe salah, validasi), `business_services_integration_test.go` + `business_service_test.go` (`link_gmaps` javascript/data/host asing/userinfo), `security_regression_integration_test.go` (payload `' OR 1=1--`/`<script>`/DROP tersimpan literal, markup ter-escape), `directory_integration_test.go` (search SQLi) |
+| Business logic | `public_booking_integration_test.go` (10 goroutine slot sama 1×201/9×409, WA ke-4 429, online tanpa WA 400), `bookings_integration_test.go` (cancel membuka slot, transisi invalid 400, walk-in tanpa WA 201, batas WA 429) |
+| Kebocoran data | `public_booking_handler_test.go`/`ticket_handler_test.go`/`ticket_integration_test.go` (WA masked, tanpa nomor penuh), `hardening_test.go` + `middleware_test.go` (redaksi log, 500 generik), `auth_handler_test.go` (500 tanpa SQL/path/stack, log login tanpa password/email) |
+| Rate limit/header/CORS | `ratelimit_test.go` (tiap limit §6.1, spoof XFF, rantai trusted proxy, mode Vercel, login per IP+identifier #48, agregat spraying, konkurensi, batas map/cleanup), `hardening_test.go` (security headers, CORS preflight asing ditolak), `ticket_integration_test.go` (429 tiket) |
+| Supply chain | CI: `go mod verify`, `govulncheck`, gitleaks (`.github/workflows/ci.yml`); pentest akhir tetap issue #15 |
 
 ## 10. Pemetaan NIST CSF 2.0 (Ringkas)
 

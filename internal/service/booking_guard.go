@@ -19,10 +19,15 @@ type BookingWindowInput struct {
 	// 00:00. jam_selesai selalu dihitung server dari durasi layanan.
 	StartMinutes int
 	Now          time.Time
-	// GranularityMinutes adalah langkah kandidat slot dari jam_buka;
-	// pelanggan memilih slot kandidat, bukan jam bebas (ADR-005).
+	// GranularityMinutes adalah langkah kandidat slot; jam_mulai wajib
+	// sejajar kelipatannya sejak tengah malam (issue #34), pelanggan
+	// memilih slot kandidat, bukan jam bebas.
 	GranularityMinutes int
 	BufferMinutes      int
+	// BookingMode table_capacity (resto/kafe, issue #43) tidak memakai
+	// durasi kaku jam_selesai untuk menolak tamu: cukup jam_mulai di dalam
+	// jam operasional dan di luar jam istirahat.
+	BookingMode domain.BookingMode
 }
 
 // ValidateBookingWindow memeriksa tanggal/jam booking terhadap aturan yang
@@ -50,6 +55,11 @@ func ValidateBookingWindow(input BookingWindowInput) error {
 	}
 
 	end := input.StartMinutes + input.ServiceDurationMinutes
+	if input.BookingMode == domain.BookingModeTableCapacity {
+		// Meja dilepas saat selesai/batal/auto-cancel, bukan saat
+		// jam_selesai tercapai; yang diperiksa hanya jam kedatangan.
+		end = input.StartMinutes + 1
+	}
 	switch {
 	case window.holidayReason(input.Business) != nil:
 		return domain.ErrOutsideOperationalHours
@@ -57,7 +67,7 @@ func ValidateBookingWindow(input BookingWindowInput) error {
 		return domain.ErrOutsideOperationalHours
 	case input.StartMinutes < window.openMinutes || end > window.closeMinutes:
 		return domain.ErrOutsideOperationalHours
-	case (input.StartMinutes-window.openMinutes)%input.GranularityMinutes != 0:
+	case input.StartMinutes%input.GranularityMinutes != 0:
 		return domain.ErrOutsideOperationalHours
 	case window.overlapsBreak(input.StartMinutes, end):
 		return domain.ErrOutsideOperationalHours

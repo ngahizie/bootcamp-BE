@@ -100,6 +100,8 @@ func TestFromLookup_InvalidConfigs(t *testing.T) {
 		{"rate limit directory too large", func(e map[string]string) { e["RATE_LIMIT_DIRECTORY_PER_MIN"] = "10001" }, "RATE_LIMIT_DIRECTORY_PER_MIN"},
 		{"invalid log level", func(e map[string]string) { e["LOG_LEVEL"] = "trace" }, "LOG_LEVEL"},
 		{"trusted proxy invalid", func(e map[string]string) { e["TRUSTED_PROXIES"] = "10.0.0.1" }, "TRUSTED_PROXIES"},
+		{"trusted proxy trust all v4", func(e map[string]string) { e["TRUSTED_PROXIES"] = "0.0.0.0/0" }, "must not trust all"},
+		{"trusted proxy trust all v6", func(e map[string]string) { e["TRUSTED_PROXIES"] = "::/0" }, "must not trust all"},
 		{"db max conns too large", func(e map[string]string) { e["DB_MAX_CONNS"] = "101" }, "DB_MAX_CONNS"},
 	}
 
@@ -217,5 +219,38 @@ func TestFromLookup_PlatformPortOverridesAppPort(t *testing.T) {
 	env["PORT"] = "bukan-angka"
 	if _, err := FromLookup(testLookup(env)); err == nil || !strings.Contains(err.Error(), "PORT") {
 		t.Fatalf("err = %v, want PORT validation error", err)
+	}
+}
+
+// TestFromLookup_TrustedProxiesVercel: token "vercel" adalah opt-in mode
+// platform Vercel (issue #13), bisa digabung CIDR proxy sendiri, dan tidak
+// aktif secara default.
+func TestFromLookup_TrustedProxiesVercel(t *testing.T) {
+	env := baseEnv()
+	cfg, err := FromLookup(testLookup(env))
+	if err != nil {
+		t.Fatalf("default: %v", err)
+	}
+	if cfg.TrustedProxyVercel || len(cfg.TrustedProxies) != 0 {
+		t.Errorf("default tidak boleh percaya proxy: vercel=%v prefixes=%v",
+			cfg.TrustedProxyVercel, cfg.TrustedProxies)
+	}
+
+	env["TRUSTED_PROXIES"] = "vercel"
+	cfg, err = FromLookup(testLookup(env))
+	if err != nil {
+		t.Fatalf("vercel: %v", err)
+	}
+	if !cfg.TrustedProxyVercel || len(cfg.TrustedProxies) != 0 {
+		t.Errorf("TRUSTED_PROXIES=vercel: vercel=%v prefixes=%v", cfg.TrustedProxyVercel, cfg.TrustedProxies)
+	}
+
+	env["TRUSTED_PROXIES"] = "10.0.0.0/8, Vercel"
+	cfg, err = FromLookup(testLookup(env))
+	if err != nil {
+		t.Fatalf("vercel+cidr: %v", err)
+	}
+	if !cfg.TrustedProxyVercel || len(cfg.TrustedProxies) != 1 {
+		t.Errorf("TRUSTED_PROXIES campuran: vercel=%v prefixes=%v", cfg.TrustedProxyVercel, cfg.TrustedProxies)
 	}
 }

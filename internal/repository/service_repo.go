@@ -25,7 +25,7 @@ func NewServiceRepository(pool *pgxpool.Pool) *ServiceRepository {
 }
 
 const serviceColumns = `id::text, business_id::text, nama_layanan, harga,
-	durasi_menit, is_active, created_at, updated_at`
+	durasi_menit, is_active, total_tables, max_guests, created_at, updated_at`
 
 // ListByBusiness mengambil layanan satu usaha urut created_at, id.
 // activeOnly=true hanya mengembalikan layanan aktif (untuk endpoint publik);
@@ -73,12 +73,17 @@ func (r *ServiceRepository) GetByIDAndBusiness(ctx context.Context, serviceID, b
 // Create menyisipkan layanan baru untuk businessID pada struct service dan
 // mengembalikan baris tersimpan beserta ID dan timestamp dari database.
 func (r *ServiceRepository) Create(ctx context.Context, service domain.Service) (domain.Service, error) {
+	if service.TotalTables == 0 {
+		service.TotalTables = 1
+	}
 	created, err := scanService(r.pool.QueryRow(ctx, `
-		INSERT INTO services (business_id, nama_layanan, harga, durasi_menit, is_active)
-		VALUES ($1, $2, $3, $4, $5)
+		INSERT INTO services (business_id, nama_layanan, harga, durasi_menit, is_active,
+		                      total_tables, max_guests)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
 		RETURNING `+serviceColumns,
 		service.BusinessID, service.NamaLayanan, service.Harga,
-		service.DurasiMenit, service.IsActive))
+		service.DurasiMenit, service.IsActive, service.TotalTables,
+		service.MaxGuests))
 	if err != nil {
 		return domain.Service{}, fmt.Errorf("create service: %w", err)
 	}
@@ -88,14 +93,18 @@ func (r *ServiceRepository) Create(ctx context.Context, service domain.Service) 
 // Update mengganti seluruh field layanan yang wajib milik businessID-nya.
 // Layanan tenant lain tidak berubah dan menghasilkan domain.ErrNotFound.
 func (r *ServiceRepository) Update(ctx context.Context, service domain.Service) (domain.Service, error) {
+	if service.TotalTables == 0 {
+		service.TotalTables = 1
+	}
 	updated, err := scanService(r.pool.QueryRow(ctx, `
 		UPDATE services
 		SET nama_layanan = $3, harga = $4, durasi_menit = $5, is_active = $6,
-		    updated_at = NOW()
+		    total_tables = $7, max_guests = $8, updated_at = NOW()
 		WHERE id = $1 AND business_id = $2
 		RETURNING `+serviceColumns,
 		service.ID, service.BusinessID, service.NamaLayanan, service.Harga,
-		service.DurasiMenit, service.IsActive))
+		service.DurasiMenit, service.IsActive, service.TotalTables,
+		service.MaxGuests))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Service{}, domain.ErrNotFound
 	}
@@ -123,12 +132,38 @@ func (r *ServiceRepository) ToggleActive(ctx context.Context, serviceID, busines
 	return updated, nil
 }
 
+// ExpireOverdueBookingsForBusiness menjalankan lazy auto-cancel satu
+// tenant sekali sebelum profil publik menghitung sisa meja per layanan.
+func (r *ServiceRepository) ExpireOverdueBookingsForBusiness(
+	ctx context.Context, businessID string,
+) error {
+	_, err := expireOverdueBookings(ctx, r.pool, &businessID)
+	return err
+}
+
+// CountActiveTableBookings menghitung meja terpakai satu layanan
+// table_capacity yang beririsan dengan jendela [startMinutes,endMinutes)
+// pada satu tanggal. Pemanggil wajib lazy auto-cancel lebih dulu, sekali
+// untuk seluruh layanan (issue #43).
+func (r *ServiceRepository) CountActiveTableBookings(
+	ctx context.Context, businessID, serviceID, date string, startMinutes, endMinutes int,
+) (int, error) {
+	var count int
+	err := r.pool.QueryRow(ctx,
+		`SELECT count(*) FROM bookings WHERE `+tableOverlapCondition,
+		businessID, serviceID, date, startMinutes, endMinutes).Scan(&count)
+	if err != nil {
+		return 0, fmt.Errorf("count active table bookings: %w", err)
+	}
+	return count, nil
+}
+
 func scanService(row pgx.Row) (domain.Service, error) {
 	var service domain.Service
 	err := row.Scan(
 		&service.ID, &service.BusinessID, &service.NamaLayanan, &service.Harga,
-		&service.DurasiMenit, &service.IsActive,
-		&service.CreatedAt, &service.UpdatedAt,
+		&service.DurasiMenit, &service.IsActive, &service.TotalTables,
+		&service.MaxGuests, &service.CreatedAt, &service.UpdatedAt,
 	)
 	if err != nil {
 		return domain.Service{}, err

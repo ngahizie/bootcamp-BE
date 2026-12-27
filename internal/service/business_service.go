@@ -18,6 +18,7 @@ const (
 	maxBusinessAddressLength = 500
 	maxBusinessDescLength    = 2000
 	maxSpecialHolidays       = 1000
+	maxExtraBreaks           = 20
 	maxPhotoURLLength        = 500
 	maxGalleryPhotos         = 6
 	minutesPerDay            = 24 * 60
@@ -59,10 +60,13 @@ type UpdateBusinessInput struct {
 	HariLiburRutin       *[]int
 	TanggalLiburKhusus   *[]string
 	EnableStaffSelection *bool
-	FotoUtama            *string
-	GaleriFoto           *[]string
-	StatusToko           *string
-	TutupSampaiTanggal   *string
+	// JamSlotTerblokir opsional (issue #34): nil/absen mempertahankan jeda
+	// lama, array kosong mengosongkan, array terisi mengganti seluruh set.
+	JamSlotTerblokir   *[]string
+	FotoUtama          *string
+	GaleriFoto         *[]string
+	StatusToko         *string
+	TutupSampaiTanggal *string
 }
 
 // BusinessStatusInput adalah body PATCH /api/v1/admin/business/status:
@@ -112,6 +116,39 @@ func (s *BusinessService) GetPublicProfile(ctx context.Context, slug string) (do
 	if err != nil {
 		return domain.Business{}, nil, err
 	}
+	if business.BookingMode == domain.BookingModeTableCapacity {
+		if counter, ok := s.services.(tableBookingCounter); ok {
+			// Lazy sweep sekali untuk seluruh layanan, bukan per layanan.
+			if sweeper, ok := s.services.(interface {
+				ExpireOverdueBookingsForBusiness(ctx context.Context, businessID string) error
+			}); ok {
+				if sweepErr := sweeper.ExpireOverdueBookingsForBusiness(ctx, business.ID); sweepErr != nil {
+					return domain.Business{}, nil, sweepErr
+				}
+			}
+			location, locErr := businessLocation(business.Timezone)
+			if locErr != nil {
+				return domain.Business{}, nil, locErr
+			}
+			now := time.Now().In(location)
+			today := now.Format("2006-01-02")
+			nowMinutes := now.Hour()*60 + now.Minute()
+			for i := range services {
+				// available_tables profil = sisa meja hari ini pada
+				// jendela waktu sekarang menurut zona usaha.
+				active, countErr := counter.CountActiveTableBookings(
+					ctx, business.ID, services[i].ID, today, nowMinutes, nowMinutes+1)
+				if countErr != nil {
+					return domain.Business{}, nil, countErr
+				}
+				available := services[i].TotalTables - active
+				if available < 0 {
+					available = 0
+				}
+				services[i].AvailableTables = &available
+			}
+		}
+	}
 	return business, services, nil
 }
 
@@ -139,11 +176,23 @@ func (s *BusinessService) GetAdminBusiness(ctx context.Context, businessID strin
 func (s *BusinessService) UpdateAdminBusiness(ctx context.Context, businessID string, input UpdateBusinessInput) (domain.Business, error) {
 	// Baca nilai terbaru, gabung, dan tulis dalam satu transaksi terkunci
 	// (UpdateSettingsLocked) agar perubahan status dari PATCH
-	// /admin/business/status tidak tertimpa nilai lama PUT.
+	// /admin/business/status tidak tertimpa nilai lama PUT, dan jeda lama
+	// yang dipertahankan divalidasi terhadap jam operasional baru dari
+	// baris yang sama terkunci (issue #34 x #35).
 	return s.businesses.UpdateSettingsLocked(ctx, businessID,
 		func(current domain.Business) (domain.Business, error) {
 			business, details := validateBusinessInput(businessID, input)
 			mergeBusinessMediaAndStatus(&business, current, input, details)
+			if input.JamSlotTerblokir == nil && len(details) == 0 {
+				// Jeda lama dipertahankan (business.JamSlotTerblokir tetap
+				// nil untuk repository), tetapi tetap harus sah terhadap
+				// jam operasional/istirahat baru; bila tidak, admin wajib
+				// mengirim jam_slot_terblokir eksplisit agar tidak ada
+				// jeda yatim.
+				if msg := validateExtraBreaks(current.JamSlotTerblokir, business); msg != "" {
+					details["jam_slot_terblokir"] = msg + "; kirim jam_slot_terblokir eksplisit untuk menyesuaikan"
+				}
+			}
 			if len(details) > 0 {
 				return domain.Business{}, &domain.ValidationError{Details: details}
 			}
@@ -366,6 +415,13 @@ func validateBusinessInput(businessID string, input UpdateBusinessInput) (domain
 	validateBusinessHours(input, &business, details)
 	business.HariLiburRutin = validateWeeklyHolidays(input.HariLiburRutin, details)
 	business.TanggalLiburKhusus = validateSpecialHolidays(input.TanggalLiburKhusus, details)
+	if input.JamSlotTerblokir != nil {
+		if msg := validateExtraBreaks(*input.JamSlotTerblokir, business); msg != "" {
+			details["jam_slot_terblokir"] = msg
+		} else {
+			business.JamSlotTerblokir = sortedExtraBreaks(*input.JamSlotTerblokir)
+		}
+	}
 	if input.EnableStaffSelection == nil {
 		details["enable_staff_selection"] = "wajib diisi"
 	} else if *input.EnableStaffSelection {
@@ -594,6 +650,75 @@ func validateSpecialHolidays(value *[]string, details map[string]string) []strin
 		seen[holidayDate] = true
 	}
 	sorted := append([]string{}, (*value)...)
+	sort.Strings(sorted)
+	return sorted
+}
+
+// validateExtraBreaks memeriksa jeda tambahan (issue #34): maks 20 rentang
+// "HH:MM-HH:MM" ketat, mulai < selesai, seluruhnya di dalam jam
+// operasional, tidak tumpang tindih/duplikat antarjeda maupun dengan jam
+// istirahat utama. Mengembalikan pesan kesalahan atau "" bila sah. Bila jam
+// operasional/istirahat sendiri tidak valid, pemeriksaan rentang dilewati
+// karena field itu sudah dilaporkan terpisah.
+func validateExtraBreaks(breaks []string, business domain.Business) string {
+	if len(breaks) > maxExtraBreaks {
+		return "jam_slot_terblokir maksimal 20 rentang"
+	}
+	type span struct{ start, end int }
+	spans := make([]span, 0, len(breaks))
+	for _, raw := range breaks {
+		start, end, ok := parseBreakRange(raw)
+		if !ok {
+			return "jam_slot_terblokir harus berformat HH:MM-HH:MM dengan mulai sebelum selesai"
+		}
+		spans = append(spans, span{start, end})
+	}
+	openMinutes, openOK := parseClock(business.JamBuka)
+	closeMinutes, closeOK := parseClock(business.JamTutup)
+	if openOK && closeOK && openMinutes < closeMinutes {
+		for _, s := range spans {
+			if s.start < openMinutes || s.end > closeMinutes {
+				return "jam_slot_terblokir harus di dalam jam operasional"
+			}
+		}
+		if business.JamIstirahatMulai != nil && business.JamIstirahatSelesai != nil {
+			mainStart, mainStartOK := parseClock(*business.JamIstirahatMulai)
+			mainEnd, mainEndOK := parseClock(*business.JamIstirahatSelesai)
+			if mainStartOK && mainEndOK {
+				for _, s := range spans {
+					if s.start < mainEnd && s.end > mainStart {
+						return "jam_slot_terblokir tidak boleh tumpang tindih jam istirahat utama"
+					}
+				}
+			}
+		}
+	}
+	sort.Slice(spans, func(i, j int) bool { return spans[i].start < spans[j].start })
+	for i := 1; i < len(spans); i++ {
+		if spans[i].start < spans[i-1].end {
+			return "jam_slot_terblokir tidak boleh tumpang tindih atau duplikat"
+		}
+	}
+	return ""
+}
+
+// parseBreakRange mem-parse "HH:MM-HH:MM" ketat menjadi menit sejak 00:00.
+func parseBreakRange(raw string) (int, int, bool) {
+	if len(raw) != 11 || raw[5] != '-' {
+		return 0, 0, false
+	}
+	start, startOK := parseClock(raw[:5])
+	end, endOK := parseClock(raw[6:])
+	if !startOK || !endOK || start >= end {
+		return 0, 0, false
+	}
+	return start, end, true
+}
+
+// sortedExtraBreaks mengembalikan salinan jeda terurut jam mulai; format
+// HH:MM membuat urutan leksikografis sama dengan urutan waktu.
+func sortedExtraBreaks(breaks []string) []string {
+	sorted := append([]string{}, breaks...)
 	sort.Strings(sorted)
 	return sorted
 }

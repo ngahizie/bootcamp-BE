@@ -63,7 +63,7 @@ Respons saat database siap:
 
 Jika database mati, endpoint mengembalikan `503` dengan respons generik tanpa detail internal.
 
-> `make seed` baru tersedia setelah issue #14. Saat ini aplikasi hanya punya route `/healthz`.
+> `make seed` mengisi data demo (idempotent, menolak `APP_ENV=production`); `make uat` menjalankan UAT backend end-to-end terhadap server lokal. Laporan hasil UAT: `docs/uat-report.md`.
 
 ## Menjalankan Tes
 

@@ -105,7 +105,8 @@ Gunakan helper test DB yang membuat data unik per test (UUID random/transaksi ro
 - JSON ketat: field tidak dikenal → 400; body > 1 MB → 400/413; JSON ganda/trailing → 400; Content-Type salah → 400/415 sesuai kontrak.
 - Auth: tanpa cookie → 401; cookie token invalid/expired/alg salah → 401; cookie valid → lolos; `business_id` dari context tidak bisa ditimpa body.
 - CSRF: mutasi admin dengan `Origin` asing/tidak ada → 403; origin whitelist → lolos.
-- Rate limit: request ke-N → 429 + `Retry-After`; spoof `X-Forwarded-For` tanpa `TRUSTED_PROXIES` tidak melewati limit.
+- Regresi keamanan §9: peta kategori → file tes ada di `security.md` §9.1 (termasuk `security_regression_integration_test.go` untuk IDOR 2 tenant/2 admin dan payload SQLi/XSS); jangan menduplikasi tes yang sudah ada di sana.
+- Rate limit: request ke-N → 429 + `Retry-After`; spoof `X-Forwarded-For` tanpa `TRUSTED_PROXIES` tidak melewati limit; rantai proxy tepercaya mengambil hop kanan non-tepercaya; mode `vercel` hanya dengan opt-in. Login: kegagalan per IP+identifier, sukses tidak mengonsumsi/me-reset kuota, IP bersama tidak saling memblokir, agregat IP memotong spraying (#48).
 - Security headers ada di response; CORS preflight origin asing ditolak, origin whitelist diterima dengan `Allow-Credentials`.
 - Panic di handler → 500 generik + `request_id`, server tidak crash.
 - Error internal → body tidak memuat detail SQL/stack/path.

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"unicode/utf8"
 
@@ -11,9 +12,8 @@ import (
 const (
 	maxServiceNameLength = 120
 	maxServicePrice      = 100_000_000
-	minServiceDuration   = 5
+	minServiceDuration   = 1
 	maxServiceDuration   = 480
-	serviceDurationStep  = 5
 	uuidCanonicalLength  = 36
 )
 
@@ -36,6 +36,10 @@ type ServiceInput struct {
 	Harga       *int64
 	DurasiMenit *int
 	IsActive    *bool
+	// TotalTables/MaxGuests untuk table_capacity (issue #43); opsional,
+	// default total_tables 1 dan max_guests null (tidak dibatasi).
+	TotalTables *int
+	MaxGuests   *int
 }
 
 // ServiceService menangani CRUD layanan admin dengan soft disable.
@@ -75,6 +79,21 @@ func (s *ServiceService) UpdateService(ctx context.Context, businessID, serviceI
 		return domain.Service{}, &domain.ValidationError{Details: details}
 	}
 	service.ID = serviceID
+	if input.TotalTables == nil || input.MaxGuests == nil {
+		// Field meja absen pada PUT berarti pertahankan nilai tersimpan,
+		// bukan mereset kapasitas ke default.
+		existing, err := s.services.GetByIDAndBusiness(ctx, serviceID, businessID)
+		if err != nil && !errors.Is(err, domain.ErrNotFound) {
+			return domain.Service{}, err
+		}
+		// ErrNotFound dibiarkan diputuskan Update di bawah (404 seragam).
+		if input.TotalTables == nil {
+			service.TotalTables = existing.TotalTables
+		}
+		if input.MaxGuests == nil {
+			service.MaxGuests = existing.MaxGuests
+		}
+	}
 	return s.services.Update(ctx, service)
 }
 
@@ -88,11 +107,12 @@ func (s *ServiceService) ToggleService(ctx context.Context, businessID, serviceI
 }
 
 // validateServiceInput memeriksa nama 1..120 setelah trim, harga integer
-// 0..100.000.000, durasi 5..480 kelipatan 5, dan kewajiban is_active.
+// 0..100.000.000, durasi fleksibel 1..480 menit (issue #34), dan
+// kewajiban is_active.
 // Tipe JSON yang salah (desimal/string) sudah ditolak saat decode handler.
 func validateServiceInput(businessID string, input ServiceInput, requireActive bool) (domain.Service, map[string]string) {
 	details := map[string]string{}
-	service := domain.Service{BusinessID: businessID, IsActive: true}
+	service := domain.Service{BusinessID: businessID, IsActive: true, TotalTables: 1}
 
 	if input.NamaLayanan == nil {
 		details["nama_layanan"] = "wajib diisi"
@@ -111,11 +131,25 @@ func validateServiceInput(businessID string, input ServiceInput, requireActive b
 	}
 	if input.DurasiMenit == nil {
 		details["durasi_menit"] = "wajib diisi"
-	} else if *input.DurasiMenit < minServiceDuration || *input.DurasiMenit > maxServiceDuration ||
-		*input.DurasiMenit%serviceDurationStep != 0 {
-		details["durasi_menit"] = "durasi harus 5 sampai 480 menit kelipatan 5"
+	} else if *input.DurasiMenit < minServiceDuration || *input.DurasiMenit > maxServiceDuration {
+		details["durasi_menit"] = "durasi harus 1 sampai 480 menit"
 	} else {
 		service.DurasiMenit = *input.DurasiMenit
+	}
+	if input.TotalTables != nil {
+		if *input.TotalTables < 1 || *input.TotalTables > 500 {
+			details["total_tables"] = "total_tables harus 1 sampai 500"
+		} else {
+			service.TotalTables = *input.TotalTables
+		}
+	}
+	if input.MaxGuests != nil {
+		if *input.MaxGuests < 1 || *input.MaxGuests > 50 {
+			details["max_guests"] = "max_guests harus 1 sampai 50"
+		} else {
+			maxGuests := *input.MaxGuests
+			service.MaxGuests = &maxGuests
+		}
 	}
 	if input.IsActive == nil {
 		if requireActive {
