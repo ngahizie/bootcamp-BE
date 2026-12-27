@@ -122,6 +122,21 @@ func (s *AuthService) Me(ctx context.Context, identity Identity) (domain.User, d
 	return user, business, nil
 }
 
+// VerifySession memastikan subjek JWT admin masih ada dan masih milik
+// business pada token. Dipanggil middleware Auth setiap request agar
+// penghapusan/deprovisioning user langsung mencabut akses, bukan menunggu
+// JWT exp (pentest #15, issue #58). User tidak ada menghasilkan
+// ErrInvalidCredentials; error store lain diteruskan apa adanya.
+func (s *AuthService) VerifySession(ctx context.Context, identity Identity) error {
+	if _, _, err := s.users.FindByIDAndBusiness(ctx, identity.UserID, identity.BusinessID); err != nil {
+		if errors.Is(err, domain.ErrNotFound) {
+			return domain.ErrInvalidCredentials
+		}
+		return err
+	}
+	return nil
+}
+
 func (s *AuthService) issueToken(user domain.User) (string, error) {
 	now := s.now()
 	claims := sessionClaims{

@@ -19,6 +19,7 @@ import (
 
 	"github.com/ngahizie/bootcamp-be/internal/handler"
 	"github.com/ngahizie/bootcamp-be/internal/pkg/phone"
+	"github.com/ngahizie/bootcamp-be/internal/pkg/reqctx"
 )
 
 // maxRateLimitEntries membatasi ukuran map limiter per endpoint. Kunci baru
@@ -313,6 +314,53 @@ func LoginRateLimit(limit int, trust ProxyTrust) func(http.Handler) http.Handler
 			default:
 				byIdentifier.release(idEntry)
 				byIP.release(ipEntry)
+			}
+		})
+	}
+}
+
+// SessionFailureRateLimit membatasi kegagalan 401 pada endpoint
+// terautentikasi yang memverifikasi ulang password (PATCH
+// /customers/me current_password), dikunci ke customer_id dari sesi
+// terverifikasi — bukan identifier body, yang bisa diganti penyerang
+// setiap tebakan (pentest #15, issue #62). Sukses me-reset kuota;
+// respons selain 401 tidak mengonsumsi token. Wajib dipasang setelah
+// CustomerAuth; tanpa identitas, kunci jatuh ke IP.
+func SessionFailureRateLimit(limit int, trust ProxyTrust) func(http.Handler) http.Handler {
+	limiter := newKeyedLimiter(limit)
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if limit <= 0 {
+				next.ServeHTTP(w, r)
+				return
+			}
+			key := clientIP(r, trust)
+			if identity, ok := reqctx.CustomerIdentityFromContext(r.Context()); ok {
+				sum := sha256.Sum256([]byte(identity.CustomerID))
+				key = "customer\x00" + hex.EncodeToString(sum[:])
+			}
+			entry, retry, ok := limiter.reserveSlot(key)
+			if !ok {
+				writeRateLimited(w, retry)
+				return
+			}
+			recorder := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+			settled := false
+			defer func() {
+				if !settled {
+					limiter.release(entry)
+				}
+			}()
+			next.ServeHTTP(recorder, r)
+			settled = true
+			switch {
+			case recorder.status >= 200 && recorder.status < 300:
+				limiter.release(entry)
+				limiter.reset(key)
+			case recorder.status == http.StatusUnauthorized:
+				limiter.commit(entry)
+			default:
+				limiter.release(entry)
 			}
 		})
 	}

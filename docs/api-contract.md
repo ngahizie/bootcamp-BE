@@ -162,6 +162,7 @@ Ketentuan:
 - Field tak dikenal ditolak (`400 VALIDATION_ERROR`); body maks 1 MB.
 - `no_wa` dinormalisasi; `catatan` kosong/absen → `null`.
 - Validasi berurutan sesuai `prd.md` §4.2 (layanan → format → waktu → bentrok → batas WA).
+- `tanggal` booking online maksimal 90 hari dari hari ini menurut zona waktu usaha; lewat itu `400 VALIDATION_ERROR` field `tanggal` (pentest #15, issue #59).
 
 Response `201`:
 ```json
@@ -271,6 +272,7 @@ Ketentuan:
 - `area`, `category`, `starting_price`, `image_url`, `lat`, `lng` dapat `null`; `rating` `0` berarti belum ada rating.
 - Field internal usaha (`no_wa`, jam operasional, hari libur, `enable_staff_selection`, `timezone`) tidak pernah dikirim.
 - Hasil kosong dikirim `businesses: []` dengan `total: 0`.
+- Rate limit 60/menit/IP (`429 RATE_LIMITED` + `Retry-After`); hasil dibatasi maks 500 baris sampai paginasi issue #38 selesai (pentest #15).
 - Error: `400 VALIDATION_ERROR` dengan detail per field untuk `q`/`category`/`sort`/`lat`/`lng` invalid (termasuk `lat` tanpa `lng`, `lat`/`lng` ganda, `sort=nearest` tanpa koordinat, atau nilai di luar rentang).
 
 ## 3. Auth Admin

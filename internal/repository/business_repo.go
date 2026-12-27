@@ -354,11 +354,17 @@ func replaceHolidays(ctx context.Context, tx pgx.Tx, business domain.Business) e
 	return nil
 }
 
-// ListDirectory mengambil seluruh usaha untuk direktori publik dengan filter
-// teks (substring case-insensitive pada nama_usaha, deskripsi, alamat, area)
-// dan kategori (exact match case-insensitive). Query terparameterisasi;
-// pencarian memakai strpos sehingga karakter % atau _ dari input tidak
-// berfungsi sebagai wildcard. Urutan final (rating/jarak) ditentukan service;
+// maxDirectoryResults adalah batas keras baris direktori publik sampai
+// paginasi issue #38 selesai, agar response tidak tumbuh tanpa batas
+// (pentest #15, issue #64).
+const maxDirectoryResults = 500
+
+// ListDirectory mengambil usaha untuk direktori publik (maks
+// maxDirectoryResults baris) dengan filter teks (substring
+// case-insensitive pada nama_usaha, deskripsi, alamat, area) dan kategori
+// (exact match case-insensitive). Query terparameterisasi; pencarian
+// memakai strpos sehingga karakter % atau _ dari input tidak berfungsi
+// sebagai wildcard. Urutan final (rating/jarak) ditentukan service;
 // repository mengembalikan urut nama_usaha, id agar deterministik. Hasil
 // tidak pernah nil.
 func (r *BusinessRepository) ListDirectory(
@@ -374,7 +380,8 @@ func (r *BusinessRepository) ListDirectory(
 		       OR strpos(lower(alamat), lower($1)) > 0
 		       OR strpos(lower(COALESCE(area, '')), lower($1)) > 0)
 		  AND ($2 = '' OR lower(category) = $2)
-		ORDER BY nama_usaha ASC, id ASC`, filter.Query, filter.Category)
+		ORDER BY nama_usaha ASC, id ASC
+		LIMIT $3`, filter.Query, filter.Category, maxDirectoryResults)
 	if err != nil {
 		return nil, fmt.Errorf("list directory businesses: %w", err)
 	}

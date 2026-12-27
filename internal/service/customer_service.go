@@ -292,6 +292,19 @@ func (s *CustomerService) Me(ctx context.Context, identity CustomerIdentity) (do
 	return sanitizeCustomer(customer), nil
 }
 
+// VerifyCustomerSession memastikan subjek JWT pelanggan masih ada.
+// Dipanggil middleware CustomerAuth setiap request agar penghapusan akun
+// langsung mencabut akses (pentest #15, issue #58).
+func (s *CustomerService) VerifyCustomerSession(ctx context.Context, identity CustomerIdentity) error {
+	if _, err := s.store.FindByID(ctx, identity.CustomerID); err != nil {
+		if errors.Is(err, domain.ErrNotFound) {
+			return domain.ErrInvalidCredentials
+		}
+		return err
+	}
+	return nil
+}
+
 // UpdateProfile menerapkan PATCH /me. needs_profile_completion menjadi
 // false hanya bila telepon dan kota sama-sama terisi setelah update.
 //

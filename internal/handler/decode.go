@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
@@ -36,7 +37,22 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
 		return errUnsupportedMediaType
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxJSONBodyBytes)
-	decoder := json.NewDecoder(r.Body)
+	// Baca body terbatas ke memori (maks 1 MB) agar NUL byte — literal
+	// maupun escape JSON — ditolak 400 sebelum nilai string-nya
+	// mencapai PostgreSQL dan menjadi 500 (pentest #15, issue #60).
+	raw, err := io.ReadAll(r.Body)
+	if err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			return errPayloadTooLarge
+		}
+		return errInvalidJSON
+	}
+	if bytes.Contains(raw, []byte{0}) ||
+		bytes.Contains(bytes.ToLower(raw), []byte(`\u0000`)) {
+		return errInvalidJSON
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(dst); err != nil {
 		var maxBytesErr *http.MaxBytesError

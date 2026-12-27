@@ -189,6 +189,10 @@ func TestBusinessService_UpdateMediaAndStatusRejectsInvalidInput(t *testing.T) {
 		{"foto berspasi", func(in *UpdateBusinessInput) { in.FotoUtama = strPtr("https://cdn.example.com/a b.jpg") }, "foto_utama"},
 		{"foto tanpa host", func(in *UpdateBusinessInput) { in.FotoUtama = strPtr("https:///a.jpg") }, "foto_utama"},
 		{"foto userinfo", func(in *UpdateBusinessInput) { in.FotoUtama = strPtr("https://user@cdn.example.com/a.jpg") }, "foto_utama"},
+		{"foto host metadata", func(in *UpdateBusinessInput) { in.FotoUtama = strPtr("https://169.254.169.254/latest/meta-data/") }, "foto_utama"},
+		{"foto host privat", func(in *UpdateBusinessInput) { in.FotoUtama = strPtr("https://192.168.1.10/a.jpg") }, "foto_utama"},
+		{"foto host localhost", func(in *UpdateBusinessInput) { in.FotoUtama = strPtr("https://localhost/a.jpg") }, "foto_utama"},
+		{"foto host cgnat", func(in *UpdateBusinessInput) { in.FotoUtama = strPtr("https://100.64.0.1/a.jpg") }, "foto_utama"},
 		{"foto terlalu panjang", func(in *UpdateBusinessInput) { in.FotoUtama = &tooLong }, "foto_utama"},
 		{"galeri lebih dari 6", func(in *UpdateBusinessInput) { in.GaleriFoto = &tooMany }, "galeri_foto"},
 		{"galeri elemen invalid", func(in *UpdateBusinessInput) {
