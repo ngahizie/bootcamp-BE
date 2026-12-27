@@ -109,18 +109,22 @@ func TestBookingService_WalkInWithoutWhatsApp(t *testing.T) {
 	if store.createParams.NoWA != nil {
 		t.Error("no_wa kosong harus diteruskan sebagai nil (NULL)")
 	}
+	if store.createParams.CustomerID != nil {
+		t.Error("walk-in tidak boleh membawa customer_id")
+	}
 }
 
 func TestBookingService_OnlineRequiresWhatsAppAndNormalizes(t *testing.T) {
 	store := &fakeBookingStore{}
 	svc := newTestBookingService(store)
-	if _, err := svc.CreateOnlineBooking(context.Background(), slotTestBusinessID, validWalkInInput()); err == nil {
+	if _, err := svc.CreateOnlineBooking(context.Background(), slotTestBusinessID, nil, validWalkInInput()); err == nil {
 		t.Error("booking online tanpa no_wa harus ditolak")
 	}
 	input := validWalkInInput()
 	input.NoWA = slotStrPtr("0812-3456-7890")
 	input.Catatan = slotStrPtr("  Potong tipis  ")
-	booking, err := svc.CreateOnlineBooking(context.Background(), slotTestBusinessID, input)
+	customerID := "11111111-1111-4111-8111-111111111111"
+	booking, err := svc.CreateOnlineBooking(context.Background(), slotTestBusinessID, &customerID, input)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,6 +133,18 @@ func TestBookingService_OnlineRequiresWhatsAppAndNormalizes(t *testing.T) {
 	}
 	if booking.Catatan == nil || *booking.Catatan != "Potong tipis" {
 		t.Errorf("catatan ter-trim = %v", booking.Catatan)
+	}
+	if store.createParams.CustomerID == nil || *store.createParams.CustomerID != customerID {
+		t.Errorf("customer_id pelanggan login harus diteruskan ke repository: %v",
+			store.createParams.CustomerID)
+	}
+	// customerID bukan UUID kanonis diperlakukan sebagai tamu, bukan error.
+	invalidID := "bukan-uuid"
+	if _, err := svc.CreateOnlineBooking(context.Background(), slotTestBusinessID, &invalidID, input); err != nil {
+		t.Fatalf("customer_id invalid harus jatuh ke tamu: %v", err)
+	}
+	if store.createParams.CustomerID != nil {
+		t.Errorf("customer_id invalid harus nil di repository, got %v", store.createParams.CustomerID)
 	}
 }
 

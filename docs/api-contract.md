@@ -152,6 +152,12 @@ Request:
 }
 ```
 Ketentuan:
+- Login pelanggan opsional (issue #49): bila request membawa cookie
+  `customer_session` valid, booking tersimpan dengan `customer_id` pelanggan
+  sesi dan langsung muncul di `GET /api/v1/public/customers/bookings`.
+  Cookie tidak ada/tidak valid (termasuk token admin) tetap booking tamu
+  dengan `customer_id = null`, bukan `401`. `customer_id` tidak pernah
+  diterima dari body request.
 - `jam_selesai` dihitung server; client tidak mengirim `jam_selesai`.
 - Field tak dikenal ditolak (`400 VALIDATION_ERROR`); body maks 1 MB.
 - `no_wa` dinormalisasi; `catatan` kosong/absen → `null`.
@@ -490,9 +496,13 @@ sebagai token admin, begitu pula sebaliknya. Token tidak pernah ada di body.
 - `POST /api/v1/public/customers/logout` — meng-expire cookie.
 - `GET /api/v1/public/customers/bookings?limit=&offset=` — riwayat reservasi
   pelanggan login (issue #28), terurut `waktu_mulai` terbaru. `limit`
-  default 20 maks 100, `offset` default 0. Response
-  `{bookings: [{id, kode_booking, nama_usaha, nama_layanan, status, tanggal,
-  jam_mulai, jam_selesai, waktu_mulai}], limit, offset}`. Hanya booking
+  default 20 maks 100, `offset` default 0. Response `data` berformat
+  `{bookings: [{id, kode_booking, business_slug, nama_usaha, nama_layanan,
+  status, tanggal, jam_mulai, jam_selesai, waktu_mulai, booking_mode,
+  jumlah_tamu, expires_at, cancel_reason}], limit, offset}`.
+  `booking_mode`, `jumlah_tamu`, `expires_at`, dan `cancel_reason` saat ini
+  selalu `null` karena kolomnya belum ada di skema `bookings` (issue #49);
+  field-nya tetap hadir agar kontrak stabil. Hanya booking
   dengan `customer_id` = pelanggan sesi; booking lama tanpa `customer_id`
   tidak ditampilkan dan tidak dicocokkan lewat nomor telepon (tanpa
   verifikasi itu risiko IDOR/PII). Tanpa sesi/token admin → `401`.
