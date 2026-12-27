@@ -104,6 +104,7 @@ type updateBusinessRequest struct {
 	HariLiburRutin       *[]int    `json:"hari_libur_rutin"`
 	TanggalLiburKhusus   *[]string `json:"tanggal_libur_khusus"`
 	EnableStaffSelection *bool     `json:"enable_staff_selection"`
+	JamSlotTerblokir     *[]string `json:"jam_slot_terblokir"`
 	FotoUtama            *string   `json:"foto_utama"`
 	GaleriFoto           *[]string `json:"galeri_foto"`
 	StatusToko           *string   `json:"status_toko"`
@@ -136,6 +137,7 @@ func (h *AdminHandler) UpdateBusiness(w http.ResponseWriter, r *http.Request) {
 		HariLiburRutin:       req.HariLiburRutin,
 		TanggalLiburKhusus:   req.TanggalLiburKhusus,
 		EnableStaffSelection: req.EnableStaffSelection,
+		JamSlotTerblokir:     req.JamSlotTerblokir,
 		FotoUtama:            req.FotoUtama,
 		GaleriFoto:           req.GaleriFoto,
 		StatusToko:           req.StatusToko,

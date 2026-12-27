@@ -247,8 +247,8 @@ func TestBusinessServicesEndpoints_EndToEnd(t *testing.T) {
 		`{"nama_layanan":"X","harga":"1000","durasi_menit":15}`,
 		`{"nama_layanan":" ","harga":1000,"durasi_menit":15}`,
 		`{"nama_layanan":"X","harga":-1,"durasi_menit":15}`,
-		`{"nama_layanan":"X","harga":1000,"durasi_menit":3}`,
-		`{"nama_layanan":"X","harga":1000,"durasi_menit":457}`,
+		`{"nama_layanan":"X","harga":1000,"durasi_menit":0}`,
+		`{"nama_layanan":"X","harga":1000,"durasi_menit":481}`,
 	} {
 		rec = doRequest(t, handler, http.MethodPost, "/api/v1/admin/services", invalid, session, testOrigin)
 		if rec.Code != http.StatusBadRequest {

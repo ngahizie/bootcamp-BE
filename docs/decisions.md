@@ -29,6 +29,7 @@ Catat keputusan teknis yang mengikat di sini. Jangan diam-diam menyimpang dari k
 ### ADR-004 — Granularitas Slot 15 Menit
 - **Status:** Accepted (23 Desember 2026)
 - **Keputusan:** kandidat slot dimulai dari `jam_buka` dengan langkah `SLOT_GRANULARITY_MINUTES` default **15 menit**; durasi layanan tetap 5..480 kelipatan 5. Pelanggan memilih slot kandidat (tidak ada input jam bebas).
+- **Pembaruan issue #34 (27 Desember 2026):** durasi layanan fleksibel 1..480 menit dan `jam_mulai` kandidat sejajar kelipatan granularitas sejak tengah malam (kandidat pertama kelipatan pertama >= `jam_buka`), sehingga booking 09:15 berdurasi 13 menit (selesai 09:28) membuat slot berikutnya mulai 09:30. Jeda tambahan `jam_slot_terblokir` disimpan di `business_break_windows`.
 - **Alasan:** mendukung durasi 45 menit tanpa lubang/salah hitung; PRD memberi opsi 15/30 dengan catatan 15 agar 45 menit akurat.
 
 ### ADR-005 — Kode Booking Acak (`INV-` + 6 Karakter)

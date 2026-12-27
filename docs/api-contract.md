@@ -83,6 +83,7 @@ Response `200`:
       "jam_istirahat_selesai": "13:00",
       "hari_libur_rutin": [1],
       "tanggal_libur_khusus": ["2026-12-25"],
+      "jam_slot_terblokir": ["10:00-10:30"],
       "enable_staff_selection": false,
       "timezone": "Asia/Jakarta",
       "foto_utama": "https://cdn.example.com/tempat/utama.jpg",
@@ -103,6 +104,8 @@ Response `200`:
 ```
 - `hari_libur_rutin`: array integer unik 0–6 (0=Minggu..6=Sabtu).
 - `tanggal_libur_khusus`: array string `YYYY-MM-DD` terurut.
+- `jam_slot_terblokir`: jeda tambahan terurut `string[]` berformat
+  `"HH:MM-HH:MM"` (issue #34), selalu array (kosong bila tidak ada).
 - `foto_utama`: URL `https://` maks 500 karakter atau `null`; `galeri_foto`: array maks 6 URL `https://` (tidak pernah `null`, kosong → `[]`).
 - `status_toko`: `open` | `closing_after_queue` | `closed`; `tutup_sampai_tanggal`: `YYYY-MM-DD` atau `null` (toko efektif menerima booking lagi mulai tanggal tersebut). Galeri dibaca dari `business_photos` urut `sort_order` 1..6.
 - `status_toko` adalah status **tersimpan**; FE menghitung status efektif dengan `tutup_sampai_tanggal`: bila `status_toko` `closed`/`closing_after_queue` dan tanggal hari ini (zona waktu usaha) sudah `>= tutup_sampai_tanggal`, usaha efektif buka kembali walaupun `status_toko` belum diubah (backend tetap menolak booking untuk tanggal sebelum `tutup_sampai_tanggal`).
@@ -113,7 +116,13 @@ Response `200`:
 `GET /api/v1/businesses/:slug/slots?service_id={uuid}&date={YYYY-MM-DD}`
 
 - Query wajib keduanya; `service_id` harus layanan aktif milik usaha; `date` format valid.
-- Kandidat slot setiap `SLOT_GRANULARITY_MINUTES` (default 15 menit) mulai `jam_buka`; hanya slot yang seluruh rentang `[jam_mulai, jam_selesai)` valid sesuai `prd.md` §4.1 yang dikembalikan.
+- Kandidat slot setiap `SLOT_GRANULARITY_MINUTES` (default 15 menit) dengan
+  `jam_mulai` sejajar kelipatan granularitas sejak tengah malam (kandidat
+  pertama kelipatan pertama >= `jam_buka`); hanya slot yang seluruh rentang
+  `[jam_mulai, jam_selesai)` valid sesuai `prd.md` §4.1 yang dikembalikan.
+  Durasi fleksibel tidak menggeser kandidat: booking 09:15 berdurasi 13
+  menit selesai 09:28, slot kosong berikutnya mulai 09:30. Slot yang
+  beririsan jam istirahat utama atau `jam_slot_terblokir` tidak ditawarkan.
 - Tanggal lampau/libur: `is_holiday` atau `slots: []` (tanggal lampau → `slots: []`).
 - Toko tutup (`status_toko=closed` atau `closing_after_queue` dengan `tutup_sampai_tanggal`, untuk tanggal sebelum `tutup_sampai_tanggal`; tanpa tanggal: `closed` semua tanggal, `closing_after_queue` hanya hari ini): `is_holiday=false` dan `slots: []` (bukan hari libur, hanya tidak ada slot baru).
 - Response `200`:
@@ -400,7 +409,7 @@ Response `200`: objek booking admin dengan status terbaru.
   Response `200`.
 - `PATCH /api/v1/admin/services/:id/toggle` — balikkan `is_active`; response `200` objek layanan.
 - Tidak ada `DELETE` (layanan nonaktif tidak menghapus riwayat booking).
-- Validasi: `nama_layanan` 1–120 setelah trim; `harga` 0..100000000 integer; `durasi_menit` 5..480 kelipatan 5.
+- Validasi: `nama_layanan` 1–120 setelah trim; `harga` 0..100000000 integer; `durasi_menit` 1..480 menit fleksibel (issue #34; mis. 13).
 - Error `404` untuk ID tidak ada/tenant lain; `400 VALIDATION_ERROR`.
 
 ### 4.5 Pengaturan Usaha
@@ -420,6 +429,7 @@ Response `200`: objek booking admin dengan status terbaru.
   "jam_istirahat_selesai": "13:00",
   "hari_libur_rutin": [1],
   "tanggal_libur_khusus": ["2026-12-25"],
+  "jam_slot_terblokir": ["10:00-10:30"],
   "enable_staff_selection": false,
   "foto_utama": "https://cdn.example.com/tempat/utama.jpg",
   "galeri_foto": ["https://cdn.example.com/1.jpg", "https://cdn.example.com/2.jpg"],
@@ -432,6 +442,14 @@ Aturan:
 - `no_wa` dinormalisasi ke `628xxx` sebelum simpan; response mengembalikan format `628xxx`.
 - `link_gmaps` boleh null; jika diisi wajib `https://` dan host allowlist (`maps.google.com`, `www.google.com`, `google.com`, `maps.app.goo.gl`, `goo.gl`).
 - `hari_libur_rutin`: integer unik 0–6; `tanggal_libur_khusus`: array unik `YYYY-MM-DD` valid.
+- `jam_slot_terblokir` opsional: absen/`null` mempertahankan jeda lama,
+  `[]` mengosongkan, array terisi mengganti seluruh set. Maks 20 rentang
+  `"HH:MM-HH:MM"` ketat, mulai < selesai, seluruhnya di dalam jam
+  operasional, tidak tumpang tindih/duplikat antarjeda maupun dengan jam
+  istirahat utama; pelanggaran → `400 VALIDATION_ERROR` detail
+  `jam_slot_terblokir`. Jeda lama yang menjadi tidak sah karena jam
+  operasional berubah juga ditolak bila field absen. Disimpan ternormalisasi
+  di tabel `business_break_windows`, bukan JSONB.
 - `enable_staff_selection`: MVP hanya boleh `false`; `true` → `400 VALIDATION_ERROR` dengan pesan fitur belum tersedia (OD-01).
 - `foto_utama`: URL `https://` valid tanpa spasi, maks 500 karakter; `""` mengosongkan (`null`). `galeri_foto`: array maks 6 URL `https://` valid, disimpan ternormalisasi di tabel `business_photos` (urutan array = `sort_order` 1..n, dibaca kembali terurut); `[]` mengosongkan galeri. Field `foto_utama`/`galeri_foto`/`status_toko`/`tutup_sampai_tanggal` opsional: bila tidak dikirim, nilai lama dipertahankan.
 - `status_toko`: `open` | `closing_after_queue` | `closed`. `tutup_sampai_tanggal`: `YYYY-MM-DD` valid atau `""` untuk mengosongkan. Sesuai constraint `chk_business_status_tutup` (#42), `status_toko=open` selalu menormalkan `tutup_sampai_tanggal` menjadi `null` walau klien mengirim tanggal. Perubahan status lewat PUT tidak membatalkan booking; gunakan `PATCH /api/v1/admin/business/status` untuk penanganan antrean.

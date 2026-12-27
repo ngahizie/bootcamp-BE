@@ -44,15 +44,15 @@ Aplikasi reservasi & antrean untuk UMKM jasa. Pelanggan booking **tanpa login** 
 - Dua booking bentrok jika `mulai_A < selesai_B AND selesai_A > mulai_B` pada `(business_id, tanggal)` yang sama.
 - Status yang mengunci slot: `menunggu`, `sedang_dilayani`. Status `batal` dan `selesai` tidak mengunci slot aktif (lihat catatan di §4.5).
 - Jam selesai booking dihitung server: `jam_selesai = jam_mulai + layanan.durasi_menit`, tidak pernah dari client.
-- Slot kandidat dibuat dari `jam_buka` hingga `jam_tutup` dengan langkah **15 menit** (default `SLOT_GRANULARITY_MINUTES=15`), lalu difilter:
+- Slot kandidat dibuat hingga `jam_tutup` dengan langkah **15 menit** (default `SLOT_GRANULARITY_MINUTES=15`) dan `jam_mulai` sejajar kelipatan granularitas sejak tengah malam (kandidat pertama kelipatan pertama >= `jam_buka`; issue #34), lalu difilter:
   1. tanggal bukan hari libur rutin mingguan (`business_weekly_holidays`, 0=Minggu..6=Sabtu) maupun tanggal libur khusus (`business_special_holidays`);
   2. seluruh rentang sesuai durasi layanan berada di dalam `[jam_buka, jam_tutup]`;
-  3. tidak beririsan dengan `[jam_istirahat_mulai, jam_istirahat_selesai)` bila jam istirahat diisi;
+  3. tidak beririsan dengan `[jam_istirahat_mulai, jam_istirahat_selesai)` bila jam istirahat diisi, maupun jeda tambahan `jam_slot_terblokir` (`business_break_windows`);
   4. tidak beririsan dengan booking aktif (`menunggu`/`sedang_dilayani`) pada usaha & tanggal yang sama;
   5. untuk tanggal hari ini menurut zona waktu usaha (default `Asia/Jakarta`), `jam_mulai >= now + BOOKING_BUFFER_MINUTES` (default 15 menit);
   6. tanggal yang sudah lewat → tidak ada slot.
 - Tanggal yang lolos syarat 1 → response slot `is_holiday: true`, `slots: []`.
-- **Granularitas 15 menit** dipilih agar layanan 45 menit tetap akurat (lihat `decisions.md` ADR-005).
+- **Granularitas 15 menit** dipilih agar layanan 45 menit tetap akurat (lihat `decisions.md` ADR-004). Durasi layanan fleksibel 1..480 menit (issue #34): booking 09:15 berdurasi 13 menit selesai 09:28 dan slot berikutnya mulai 09:30.
 
 ### 4.2 Pembuatan Booking Online
 Urutan validasi di backend (dalam satu transaksi DB):
@@ -107,7 +107,7 @@ Urutan validasi di backend (dalam satu transaksi DB):
 - Kode acak berfungsi sebagai capability token untuk halaman tiket publik; tetap dibatasi rate limit.
 
 ### 4.8 Layanan & Pengaturan Usaha
-- Layanan: `nama_layanan` wajib 1–120, `harga` integer 0..100.000.000, `durasi_menit` 5..480 kelipatan 5. Tidak ada endpoint hard delete di MVP; nonaktifkan via `is_active=false`.
+- Layanan: `nama_layanan` wajib 1–120, `harga` integer 0..100.000.000, `durasi_menit` 1..480 menit fleksibel (issue #34). Tidak ada endpoint hard delete di MVP; nonaktifkan via `is_active=false`.
 - Pengubahan layanan tidak mengubah booking historis (booking menyimpan `service_id`, `jam_selesai`; nama/harga layanan diambil dari layanan saat ini — lihat open decision OD-02).
 - Pengaturan usaha: `slug` tidak dapat diubah lewat API MVP (menghindari broken link); field yang diubah: nama, deskripsi, alamat, `link_gmaps` (HTTPS + host allowlist), `no_wa` usaha (normalisasi), jam buka/tutup, jam istirahat (keduanya diisi atau keduanya null), `hari_libur_rutin` (0–6 unik), `tanggal_libur_khusus` (format `YYYY-MM-DD` unik), `enable_staff_selection` (MVP hanya boleh `false`, lihat OD-01).
 - Perubahan jam/hari libur **tidak membatalkan booking yang sudah ada**; booking lama tetap di dashboard, tetapi slot publik mengikuti pengaturan terbaru. Perilaku ini wajib ditampilkan apa adanya (tidak ada auto-cancel di MVP).

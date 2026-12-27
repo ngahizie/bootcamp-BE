@@ -86,7 +86,7 @@ Referensi standar terbaru yang dirujuk (dicek 23 Desember 2026):
   - `catatan`: opsional, maks 250 karakter; trim; kosong → NULL.
   - `nama_layanan`: trim, 1–120.
   - `harga`: integer 0..100.000.000; tolak desimal/string.
-  - `durasi_menit`: integer 5..480 kelipatan 5.
+  - `durasi_menit`: integer 1..480 (fleksibel, issue #34).
   - `link_gmaps`: null atau `https://` + host allowlist (`maps.google.com`, `www.google.com`, `google.com`, `maps.app.goo.gl`, `goo.gl`); tolak `javascript:`, `data:`, `file:`, host lain, userinfo (`@`).
   - `hari_libur_rutin`: array integer unik 0..6 maks 7; `tanggal_libur_khusus`: array string `YYYY-MM-DD` valid unik (parse ketat; tolak tanggal tidak valid).
   - `tanggal` & `jam_mulai`: parse format ketat; tolak tanggal lampau/format aneh.
