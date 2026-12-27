@@ -4,3 +4,4 @@ d4a279624053581e3ab2d89bb1bddc2c6265288a:internal/service/auth_service_test.go:g
 31954b061ff9810667840c75b71deac64797d07d:internal/config/config_test.go:generic-api-key:8
 4ac3a4ef46dd912a9f8acaa690667401b6d50fdd:internal/config/config_test.go:generic-api-key:8
 317c4208950d7f08fe2fed6703342cc1028840e6:internal/config/config.go:generic-api-key:214
+a17bcd1cab493770cb3bc3ff14e7dc3cb72e049f:internal/config/config.go:generic-api-key:214
