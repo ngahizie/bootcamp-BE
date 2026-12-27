@@ -35,3 +35,21 @@ func IdentityFromContext(ctx context.Context) (Identity, bool) {
 	identity, ok := ctx.Value(identityKey).(Identity)
 	return identity, ok && identity.UserID != "" && identity.BusinessID != ""
 }
+
+// CustomerIdentity adalah identitas pelanggan terverifikasi dari cookie customer_session.
+type CustomerIdentity struct {
+	CustomerID string
+}
+
+const customerIdentityKey contextKey = "customer_identity"
+
+// WithCustomerIdentity menyimpan identitas pelanggan terverifikasi ke context.
+func WithCustomerIdentity(ctx context.Context, identity CustomerIdentity) context.Context {
+	return context.WithValue(ctx, customerIdentityKey, identity)
+}
+
+// CustomerIdentityFromContext mengambil identitas pelanggan; ok=false bila belum login.
+func CustomerIdentityFromContext(ctx context.Context) (CustomerIdentity, bool) {
+	identity, ok := ctx.Value(customerIdentityKey).(CustomerIdentity)
+	return identity, ok && identity.CustomerID != ""
+}

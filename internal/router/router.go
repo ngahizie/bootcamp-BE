@@ -50,6 +50,23 @@ func New(deps Dependencies) http.Handler {
 		}
 		authHandler := handler.NewAuthHandler(authService, deps.Config, deps.Logger)
 
+		var googleExchanger service.GoogleExchanger
+		if client := service.NewGoogleOAuthClient(deps.Config.GoogleClientID, deps.Config.GoogleClientSecret); client != nil {
+			googleExchanger = client
+		}
+		customerRepository := repository.NewCustomerRepository(deps.Pool)
+		customerService, err := service.NewCustomerService(
+			customerRepository,
+			customerRepository,
+			deps.Config.JWTSecret,
+			deps.Config.JWTExpiresHours,
+			googleExchanger,
+		)
+		if err != nil {
+			panic(err)
+		}
+		customerHandler := handler.NewCustomerHandler(customerService, deps.Config, deps.Logger)
+
 		businessRepository := repository.NewBusinessRepository(deps.Pool)
 		serviceRepository := repository.NewServiceRepository(deps.Pool)
 		businessService := service.NewBusinessService(businessRepository, serviceRepository)
@@ -107,6 +124,28 @@ func New(deps Dependencies) http.Handler {
 
 		// Endpoint admin: Auth wajib untuk semua method, CSRFOrigin menolak
 		// mutasi dengan Origin asing (method aman lolos di middleware).
+		// Auth pelanggan publik (issue #33): cookie customer_session
+		// terpisah dari admin; mutasi ber-cookie dilindungi CSRFOrigin,
+		// endpoint kredensial di-rate-limit per IP seperti login admin.
+		r.Route("/api/v1/public/customers", func(r chi.Router) {
+			r.With(middleware.RateLimit(deps.Config.RateLimitLoginPerMin, deps.Config.TrustedProxies)).
+				Post("/register", customerHandler.Register)
+			r.With(middleware.RateLimit(deps.Config.RateLimitLoginPerMin, deps.Config.TrustedProxies)).
+				Post("/login", customerHandler.Login)
+			r.With(middleware.RateLimit(deps.Config.RateLimitLoginPerMin, deps.Config.TrustedProxies)).
+				Post("/google", customerHandler.GoogleLogin)
+			r.With(middleware.CustomerAuth(customerService)).Get("/me", customerHandler.Me)
+			r.With(middleware.CustomerAuth(customerService)).Get("/bookings", customerHandler.ListBookings)
+			r.With(
+				middleware.CustomerAuth(customerService),
+				middleware.CSRFOrigin(deps.Config.CORSAllowedOrigins),
+			).Patch("/me", customerHandler.UpdateMe)
+			r.With(
+				middleware.CustomerAuth(customerService),
+				middleware.CSRFOrigin(deps.Config.CORSAllowedOrigins),
+			).Post("/logout", customerHandler.Logout)
+		})
+
 		r.Route("/api/v1/admin", func(r chi.Router) {
 			r.Use(middleware.Auth(authService))
 			r.Use(middleware.CSRFOrigin(deps.Config.CORSAllowedOrigins))
