@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -37,8 +38,19 @@ var shops = []shop{
 	{"demo-kafe-senja", "Demo Kafe Senja Cianjur", "Kafe demo untuk UAT SIRAM.", "Jl. HOS Cokroaminoto No. 3, Cianjur", "6281200000003", "restaurant-cafe", "Cianjur", "https://images.unsplash.com/photo-1554118811-1e0d58224f24?w=800", -6.8220, 107.1400, 4.7, 89, "10:00", "22:00", "15:00", "16:00", "demo.kafe@siram.demo", []svc{{"Meja Reguler (2 orang)", 0, 60}, {"Meja Keluarga (6 orang)", 0, 90}, {"Ruang Meeting Kecil", 50000, 120}}},
 }
 
+// seedAllowed melaporkan apakah seeder demo boleh berjalan pada APP_ENV
+// ini. Akun demo memakai password yang diketahui publik
+// (docs/demo-accounts.md), jadi production selalu ditolak sebelum koneksi
+// database dibuka (pentest #15, issue #57; docs/security.md §3.8).
+func seedAllowed(appEnv string) bool {
+	return !strings.EqualFold(strings.TrimSpace(appEnv), "production")
+}
+
 func main() {
 	_ = godotenv.Load()
+	if !seedAllowed(os.Getenv("APP_ENV")) {
+		log.Fatal("seed demo ditolak di APP_ENV=production: akun demo memakai password yang diketahui publik")
+	}
 	url := os.Getenv("DATABASE_URL")
 	if url == "" {
 		log.Fatal("DATABASE_URL is required")

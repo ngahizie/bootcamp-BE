@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"sort"
@@ -246,7 +247,26 @@ func isValidPhotoURL(raw string) bool {
 	if err != nil {
 		return false
 	}
-	return parsed.Scheme == "https" && parsed.Host != "" && parsed.User == nil
+	if parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil {
+		return false
+	}
+	// Host lokal/privat ditolak: URL foto dimuat browser pengunjung
+	// profil publik, jadi host internal membuka tracking/SSRF sisi
+	// klien (pentest #15, issue #65). Hostname publik yang me-resolve ke
+	// IP privat di DNS pengunjung berada di luar jangkauan validasi ini.
+	host := strings.ToLower(parsed.Hostname())
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") ||
+		strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") {
+		return false
+	}
+	if addr, err := netip.ParseAddr(host); err == nil {
+		addr = addr.Unmap()
+		cgnat := netip.MustParsePrefix("100.64.0.0/10")
+		if !addr.IsGlobalUnicast() || addr.IsPrivate() || cgnat.Contains(addr) {
+			return false
+		}
+	}
+	return true
 }
 
 // validateTutupSampaiTanggal memvalidasi tanggal tutup sementara: string

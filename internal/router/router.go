@@ -3,6 +3,7 @@ package router
 import (
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -24,8 +25,14 @@ type Dependencies struct {
 	Logger *slog.Logger
 }
 
+// requestTimeout membatasi pemrosesan satu request (termasuk query DB dan
+// penukaran code Google yang timeout HTTP-nya 10 detik) agar request
+// menggantung tidak menahan koneksi pool tanpa batas (pentest #15).
+const requestTimeout = 12 * time.Second
+
 // New merakit seluruh route dan urutan middleware aplikasi.
-// Urutan middleware: RequestID -> SecurityHeaders -> CORS -> RequestLogger -> Recovery -> route.
+// Urutan middleware: RequestID -> SecurityHeaders -> CORS -> RequestLogger
+// -> Recovery -> RejectNUL -> RequestTimeout -> route.
 func New(deps Dependencies) http.Handler {
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
@@ -33,14 +40,21 @@ func New(deps Dependencies) http.Handler {
 	r.Use(middleware.CORS(deps.Config.CORSAllowedOrigins))
 	r.Use(middleware.RequestLogger(deps.Logger))
 	r.Use(middleware.Recovery(deps.Logger))
+	r.Use(middleware.RejectNUL)
+	r.Use(middleware.RequestTimeout(requestTimeout))
 
 	proxyTrust := middleware.ProxyTrust{
 		Prefixes: deps.Config.TrustedProxies,
 		Vercel:   deps.Config.TrustedProxyVercel,
 	}
 
+	// Health check mem-ping DB setiap request; batasi per IP agar tidak
+	// menghabiskan pool kecil produksi (pentest #15, issue #64). Batas
+	// yang sama dengan slot (default 60/menit) jauh di atas kebutuhan
+	// health check platform.
 	health := handler.NewHealthHandler(deps.DB, deps.Config.AppTimezone, deps.Logger)
-	r.Get("/healthz", health.ServeHTTP)
+	r.With(middleware.RateLimit(deps.Config.RateLimitSlotsPerMin, proxyTrust)).
+		Get("/healthz", health.ServeHTTP)
 
 	if deps.Pool != nil {
 		authService, err := service.NewAuthService(
@@ -102,10 +116,14 @@ func New(deps Dependencies) http.Handler {
 		directoryService := service.NewDirectoryService(businessRepository)
 		directoryHandler := handler.NewDirectoryHandler(directoryService, deps.Logger)
 
-		// Profil usaha publik: tanpa auth, hanya layanan aktif.
-		r.Get("/api/v1/businesses/{slug}", publicHandler.GetBusinessProfile)
+		// Profil usaha publik: tanpa auth, hanya layanan aktif. Rate
+		// limit baca publik per IP (pentest #15, issue #64) memakai batas
+		// slot yang sama; config khusus direktori adalah scope #38.
+		r.With(middleware.RateLimit(deps.Config.RateLimitSlotsPerMin, proxyTrust)).
+			Get("/api/v1/businesses/{slug}", publicHandler.GetBusinessProfile)
 		// Direktori UMKM publik: search, filter kategori, urut rating/jarak.
-		r.Get("/api/v1/public/businesses", directoryHandler.List)
+		r.With(middleware.RateLimit(deps.Config.RateLimitSlotsPerMin, proxyTrust)).
+			Get("/api/v1/public/businesses", directoryHandler.List)
 		// Daftar slot kosong publik, rate limit per IP (issue #13).
 		r.With(middleware.RateLimit(deps.Config.RateLimitSlotsPerMin, proxyTrust)).
 			Get("/api/v1/businesses/{slug}/slots", slotHandler.ListSlots)
@@ -142,9 +160,14 @@ func New(deps Dependencies) http.Handler {
 				Post("/google", customerHandler.GoogleLogin)
 			r.With(middleware.CustomerAuth(customerService)).Get("/me", customerHandler.Me)
 			r.With(middleware.CustomerAuth(customerService)).Get("/bookings", customerHandler.ListBookings)
+			// PATCH /me memverifikasi current_password untuk ganti
+			// identifier; kegagalan 401 dibatasi pola login agar re-auth
+			// tidak bisa di-brute-force dengan cookie curian (pentest
+			// #15, issue #62).
 			r.With(
 				middleware.CustomerAuth(customerService),
 				middleware.CSRFOrigin(deps.Config.CORSAllowedOrigins),
+				middleware.SessionFailureRateLimit(deps.Config.RateLimitLoginPerMin, proxyTrust),
 			).Patch("/me", customerHandler.UpdateMe)
 			r.With(
 				middleware.CustomerAuth(customerService),
