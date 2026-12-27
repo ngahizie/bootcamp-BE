@@ -29,7 +29,8 @@ SELECT id::text, slug, nama_usaha, deskripsi, alamat, link_gmaps, no_wa,
        to_char(jam_buka, 'HH24:MI'), to_char(jam_tutup, 'HH24:MI'),
        to_char(jam_istirahat_mulai, 'HH24:MI'),
        to_char(jam_istirahat_selesai, 'HH24:MI'),
-       enable_staff_selection, timezone, created_at, updated_at
+       enable_staff_selection, category, booking_mode, timezone,
+       created_at, updated_at
 FROM businesses
 `
 
@@ -65,7 +66,8 @@ func (r *BusinessRepository) UpdateSettings(ctx context.Context, business domain
 			          to_char(jam_buka, 'HH24:MI'), to_char(jam_tutup, 'HH24:MI'),
 			          to_char(jam_istirahat_mulai, 'HH24:MI'),
 			          to_char(jam_istirahat_selesai, 'HH24:MI'),
-			          enable_staff_selection, timezone, created_at, updated_at`,
+			          enable_staff_selection, category, booking_mode, timezone,
+		          created_at, updated_at`,
 			business.ID, business.NamaUsaha, business.Deskripsi, business.Alamat,
 			business.LinkGmaps, business.NoWA, business.JamBuka, business.JamTutup,
 			business.JamIstirahatMulai, business.JamIstirahatSelesai,
@@ -108,17 +110,19 @@ func (r *BusinessRepository) getOne(ctx context.Context, query string, arg strin
 
 func scanBusiness(row pgx.Row) (domain.Business, error) {
 	var business domain.Business
+	var bookingMode string
 	err := row.Scan(
 		&business.ID, &business.Slug, &business.NamaUsaha, &business.Deskripsi,
 		&business.Alamat, &business.LinkGmaps, &business.NoWA,
 		&business.JamBuka, &business.JamTutup,
 		&business.JamIstirahatMulai, &business.JamIstirahatSelesai,
-		&business.EnableStaffSelection, &business.Timezone,
-		&business.CreatedAt, &business.UpdatedAt,
+		&business.EnableStaffSelection, &business.Category, &bookingMode,
+		&business.Timezone, &business.CreatedAt, &business.UpdatedAt,
 	)
 	if err != nil {
 		return domain.Business{}, err
 	}
+	business.BookingMode = domain.BookingMode(bookingMode)
 	business.HariLiburRutin = []int{}
 	business.TanggalLiburKhusus = []string{}
 	return business, nil

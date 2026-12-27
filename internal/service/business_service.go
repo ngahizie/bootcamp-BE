@@ -77,6 +77,27 @@ func (s *BusinessService) GetPublicProfile(ctx context.Context, slug string) (do
 	if err != nil {
 		return domain.Business{}, nil, err
 	}
+	if business.BookingMode == domain.BookingModeTableCapacity {
+		if counter, ok := s.services.(tableBookingCounter); ok {
+			location, locErr := businessLocation(business.Timezone)
+			if locErr != nil {
+				return domain.Business{}, nil, locErr
+			}
+			today := time.Now().In(location).Format("2006-01-02")
+			for i := range services {
+				active, countErr := counter.CountActiveTableBookings(
+					ctx, business.ID, services[i].ID, today)
+				if countErr != nil {
+					return domain.Business{}, nil, countErr
+				}
+				available := services[i].TotalTables - active
+				if available < 0 {
+					available = 0
+				}
+				services[i].AvailableTables = &available
+			}
+		}
+	}
 	return business, services, nil
 }
 

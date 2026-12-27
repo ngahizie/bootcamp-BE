@@ -22,6 +22,11 @@ var ErrOutsideOperationalHours = errors.New("outside operational hours")
 // memetakannya menjadi 409 SLOT_ALREADY_BOOKED.
 var ErrSlotConflict = errors.New("slot already booked")
 
+// ErrTablesFull dikembalikan saat seluruh meja layanan table_capacity
+// sedang terpakai booking aktif (issue #43). Handler memetakannya menjadi
+// 409 TABLES_FULL.
+var ErrTablesFull = errors.New("tables full")
+
 // ErrBookingLimit dikembalikan saat nomor WA yang sama sudah memiliki 3
 // booking aktif pada usaha dan tanggal yang sama (anti-hoarding).
 // Handler memetakannya menjadi 429 RATE_LIMITED.

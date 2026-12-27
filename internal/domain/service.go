@@ -12,6 +12,13 @@ type Service struct {
 	Harga       int64
 	DurasiMenit int
 	IsActive    bool
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	// TotalTables adalah jumlah meja untuk mode table_capacity (issue #43);
+	// MaxGuests kapasitas orang per meja, nil berarti tidak dibatasi.
+	TotalTables int
+	MaxGuests   *int
+	// AvailableTables hanya terisi pada response publik/slot table_capacity:
+	// total_tables dikurangi booking meja aktif. Nil untuk time_slot.
+	AvailableTables *int
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
 }

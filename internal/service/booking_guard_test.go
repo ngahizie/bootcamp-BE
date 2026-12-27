@@ -79,3 +79,24 @@ func TestBookingGuard_BufferExactBoundary(t *testing.T) {
 		t.Errorf("slot tepat threshold harus valid: %v", err)
 	}
 }
+
+// TestBookingGuard_TableCapacity: mode meja tidak ditolak durasi kaku
+// jam_selesai melewati jam tutup/istirahat, tetapi kedatangan di dalam
+// jam istirahat tetap ditolak (issue #43).
+func TestBookingGuard_TableCapacity(t *testing.T) {
+	input := baseGuardInput()
+	input.BookingMode = domain.BookingModeTableCapacity
+	input.ServiceDurationMinutes = 60
+	input.StartMinutes = 19*60 + 30 // selesai hitung 20:30, tutup 20:00
+	if err := ValidateBookingWindow(input); err != nil {
+		t.Errorf("kedatangan meja 19:30 harus valid: %v", err)
+	}
+	input.StartMinutes = 11*60 + 45 // memotong istirahat 12:00 secara durasi
+	if err := ValidateBookingWindow(input); err != nil {
+		t.Errorf("kedatangan meja 11:45 harus valid: %v", err)
+	}
+	input.StartMinutes = 12 * 60 // di dalam istirahat
+	if err := ValidateBookingWindow(input); !errors.Is(err, domain.ErrOutsideOperationalHours) {
+		t.Errorf("kedatangan di istirahat: err = %v, want ErrOutsideOperationalHours", err)
+	}
+}

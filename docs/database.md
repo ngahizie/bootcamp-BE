@@ -214,7 +214,7 @@ Sumber tunggal reservasi online & walk-in.
 | `created_at` | TIMESTAMPTZ | no | `NOW()` |
 | `updated_at` | TIMESTAMPTZ | no | `NOW()` |
 | — | CHECK | — | `chk_booking_time`: `jam_selesai > jam_mulai` |
-| — | EXCLUDE | — | `excl_bookings_no_overlap`: `USING GIST (business_id WITH =, tanggal WITH =, slot_range WITH &&) WHERE status IN ('menunggu','sedang_dilayani')` |
+| — | EXCLUDE | — | `excl_bookings_no_overlap`: `USING GIST (business_id WITH =, tanggal WITH =, slot_range WITH &&) WHERE booking_mode = 'time_slot' AND status IN ('menunggu','sedang_dilayani')` (issue #43) |
 
 > **Kenapa `slot_range` memakai menit?** `jam_mulai`/`jam_selesai` adalah `TIME` lokal tanpa tanggal; mengubahnya ke `int4range` menit sejak 00:00 membuat operator overlap `&&` bekerja pada rentang half-open `[mulai, selesai)`. Booking `09:00–09:30` (`[540,570)`) dan `09:30–10:00` (`[570,600)`) tidak bentrok, sedangkan `09:15–09:45` (`[555,585)`) bentrok dan ditolak PostgreSQL dengan SQLSTATE `23P01`.
 

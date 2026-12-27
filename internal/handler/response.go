@@ -48,6 +48,9 @@ func writeServiceError(w http.ResponseWriter, r *http.Request, logger *slog.Logg
 	case errors.Is(err, domain.ErrSlotConflict):
 		WriteError(w, http.StatusConflict, "SLOT_ALREADY_BOOKED",
 			"Maaf, slot jam ini baru saja terisi. Silakan pilih jam lain", nil)
+	case errors.Is(err, domain.ErrTablesFull):
+		WriteError(w, http.StatusConflict, "TABLES_FULL",
+			"Maaf, semua meja sedang terisi. Silakan coba lagi nanti", nil)
 	case errors.Is(err, domain.ErrBookingLimit):
 		// Kontrak §1: 429 wajib menyertakan Retry-After (detik). Batas
 		// booking per WA per tanggal hanya longgar bila ada booking yang

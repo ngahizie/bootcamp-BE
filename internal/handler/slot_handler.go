@@ -33,12 +33,16 @@ type slotResponse struct {
 }
 
 type slotListResponse struct {
-	Date          string         `json:"date"`
-	IsHoliday     bool           `json:"is_holiday"`
-	HolidayReason *string        `json:"holiday_reason"`
-	ServiceID     string         `json:"service_id"`
-	DurasiMenit   int            `json:"durasi_menit"`
-	Slots         []slotResponse `json:"slots"`
+	Date            string         `json:"date"`
+	IsHoliday       bool           `json:"is_holiday"`
+	HolidayReason   *string        `json:"holiday_reason"`
+	ServiceID       string         `json:"service_id"`
+	DurasiMenit     int            `json:"durasi_menit"`
+	Slots           []slotResponse `json:"slots"`
+	BookingMode     string         `json:"booking_mode"`
+	TotalTables     int            `json:"total_tables"`
+	MaxGuests       *int           `json:"max_guests"`
+	AvailableTables *int           `json:"available_tables"`
 }
 
 // ListSlots melayani GET /api/v1/businesses/{slug}/slots?service_id=&date=
@@ -65,12 +69,16 @@ func (h *SlotHandler) ListSlots(w http.ResponseWriter, r *http.Request) {
 		slots = append(slots, slotResponse{JamMulai: slot.JamMulai, JamSelesai: slot.JamSelesai})
 	}
 	WriteSuccess(w, http.StatusOK, slotListResponse{
-		Date:          result.Date,
-		IsHoliday:     result.IsHoliday,
-		HolidayReason: result.HolidayReason,
-		ServiceID:     result.ServiceID,
-		DurasiMenit:   result.DurationMinutes,
-		Slots:         slots,
+		Date:            result.Date,
+		IsHoliday:       result.IsHoliday,
+		HolidayReason:   result.HolidayReason,
+		ServiceID:       result.ServiceID,
+		DurasiMenit:     result.DurationMinutes,
+		Slots:           slots,
+		BookingMode:     bookingModeOrDefault(result.BookingMode),
+		TotalTables:     result.TotalTables,
+		MaxGuests:       result.MaxGuests,
+		AvailableTables: result.AvailableTables,
 	}, nil)
 }
 

@@ -277,8 +277,10 @@ func TestMigrationNormalization_UpDownUp(t *testing.T) {
 		"../../migrations/000006_db_triggers_constraints_and_rls.up.sql",
 		"../../migrations/000007_customers_hardening.up.sql",
 		"../../migrations/000008_business_categories_and_directory_normalization.up.sql",
+		"../../migrations/000009_table_capacity_and_auto_cancel.up.sql",
 	}
 	downs := []string{
+		"../../migrations/000009_table_capacity_and_auto_cancel.down.sql",
 		"../../migrations/000008_business_categories_and_directory_normalization.down.sql",
 		"../../migrations/000007_customers_hardening.down.sql",
 		"../../migrations/000006_db_triggers_constraints_and_rls.down.sql",

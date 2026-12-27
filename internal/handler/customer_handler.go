@@ -216,15 +216,19 @@ func (h *CustomerHandler) UpdateMe(w http.ResponseWriter, r *http.Request) {
 }
 
 type customerBookingResponse struct {
-	ID          string `json:"id"`
-	KodeBooking string `json:"kode_booking"`
-	NamaUsaha   string `json:"nama_usaha"`
-	NamaLayanan string `json:"nama_layanan"`
-	Status      string `json:"status"`
-	Tanggal     string `json:"tanggal"`
-	JamMulai    string `json:"jam_mulai"`
-	JamSelesai  string `json:"jam_selesai"`
-	WaktuMulai  string `json:"waktu_mulai"`
+	ID           string  `json:"id"`
+	KodeBooking  string  `json:"kode_booking"`
+	NamaUsaha    string  `json:"nama_usaha"`
+	NamaLayanan  string  `json:"nama_layanan"`
+	Status       string  `json:"status"`
+	Tanggal      string  `json:"tanggal"`
+	JamMulai     string  `json:"jam_mulai"`
+	JamSelesai   string  `json:"jam_selesai"`
+	WaktuMulai   string  `json:"waktu_mulai"`
+	BookingMode  string  `json:"booking_mode"`
+	JumlahTamu   *int    `json:"jumlah_tamu"`
+	ExpiresAt    *string `json:"expires_at"`
+	CancelReason *string `json:"cancel_reason"`
 }
 
 // ListBookings mengembalikan riwayat reservasi pelanggan login (issue #28).
@@ -267,7 +271,11 @@ func (h *CustomerHandler) ListBookings(w http.ResponseWriter, r *http.Request) {
 			ID: b.ID, KodeBooking: b.KodeBooking, NamaUsaha: b.NamaUsaha,
 			NamaLayanan: b.NamaLayanan, Status: string(b.Status),
 			Tanggal: b.Tanggal, JamMulai: b.JamMulai, JamSelesai: b.JamSelesai,
-			WaktuMulai: b.Tanggal + "T" + b.JamMulai + ":00",
+			WaktuMulai:   b.Tanggal + "T" + b.JamMulai + ":00",
+			BookingMode:  bookingModeOrDefault(b.BookingMode),
+			JumlahTamu:   b.JumlahTamu,
+			ExpiresAt:    formatExpiresAt(b.ExpiresAt),
+			CancelReason: formatCancelReason(b.CancelReason),
 		})
 	}
 	WriteSuccess(w, http.StatusOK, map[string]any{

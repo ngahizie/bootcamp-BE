@@ -51,6 +51,7 @@ type createPublicBookingRequest struct {
 	NamaPelanggan *string `json:"nama_pelanggan"`
 	NoWA          *string `json:"no_wa"`
 	Catatan       *string `json:"catatan"`
+	JumlahTamu    *int    `json:"jumlah_tamu"`
 }
 
 // createPublicBookingResponse adalah response 201 publik. Nomor WA penuh
@@ -66,6 +67,10 @@ type createPublicBookingResponse struct {
 	NoWAMasked    string                `json:"no_wa_masked"`
 	Service       publicServiceResponse `json:"service"`
 	NamaUsaha     string                `json:"nama_usaha"`
+	BookingMode   string                `json:"booking_mode"`
+	JumlahTamu    *int                  `json:"jumlah_tamu"`
+	ExpiresAt     *string               `json:"expires_at"`
+	CancelReason  *string               `json:"cancel_reason"`
 }
 
 // CreateBooking melayani POST /api/v1/bookings: booking online atomik tanpa
@@ -99,6 +104,7 @@ func (h *PublicBookingHandler) CreateBooking(w http.ResponseWriter, r *http.Requ
 		NamaPelanggan: request.NamaPelanggan,
 		NoWA:          request.NoWA,
 		Catatan:       request.Catatan,
+		JumlahTamu:    request.JumlahTamu,
 	})
 	if err != nil {
 		writeServiceError(w, r, h.logger, err)
@@ -124,12 +130,11 @@ func (h *PublicBookingHandler) CreateBooking(w http.ResponseWriter, r *http.Requ
 		JamSelesai:    booking.JamSelesai,
 		NamaPelanggan: booking.NamaPelanggan,
 		NoWAMasked:    masked,
-		Service: publicServiceResponse{
-			ID:          booking.Service.ID,
-			NamaLayanan: booking.Service.NamaLayanan,
-			Harga:       booking.Service.Harga,
-			DurasiMenit: booking.Service.DurasiMenit,
-		},
-		NamaUsaha: business.NamaUsaha,
+		Service:       toPublicServiceResponse(booking.Service),
+		NamaUsaha:     business.NamaUsaha,
+		BookingMode:   bookingModeOrDefault(booking.BookingMode),
+		JumlahTamu:    booking.JumlahTamu,
+		ExpiresAt:     formatExpiresAt(booking.ExpiresAt),
+		CancelReason:  formatCancelReason(booking.CancelReason),
 	}, nil)
 }

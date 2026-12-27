@@ -39,7 +39,8 @@ Kontrak resmi antara `bootcamp-BE` dan `bootcamp-FE`. Mengikuti `../Docs/api-con
 | 401 | `UNAUTHORIZED` | Cookie/token hilang, tidak valid, atau kedaluwarsa |
 | 403 | `FORBIDDEN` | Origin/CSRF tidak valid atau aksi ditolak kebijakan |
 | 404 | `NOT_FOUND` | Usaha, layanan, booking, atau resource admin (termasuk milik tenant lain) tidak ditemukan |
-| 409 | `SLOT_ALREADY_BOOKED` | Slot beririsan dengan booking aktif lain |
+| 409 | `SLOT_ALREADY_BOOKED` | Slot beririsan dengan booking aktif lain (mode `time_slot`) |
+| 409 | `TABLES_FULL` | Semua meja terisi booking aktif (mode `table_capacity`, issue #43) |
 | 413 | `PAYLOAD_TOO_LARGE` | Body request melebihi batas 1 MB |
 | 415 | `UNSUPPORTED_MEDIA_TYPE` | Endpoint dengan body JSON menerima Content-Type selain `application/json` |
 | 429 | `RATE_LIMITED` | Melebihi rate limit per IP atau batas 3 booking aktif per WA per tanggal |
@@ -172,7 +173,9 @@ Response `201`:
 }
 ```
 - Response publik tidak pernah memuat nomor WA penuh.
-- Error: `400` (`VALIDATION_ERROR`/`SERVICE_INACTIVE`/`OUTSIDE_OPERATIONAL_HOURS`), `404`, `409` (`SLOT_ALREADY_BOOKED`), `429` (`RATE_LIMITED`).
+- Error: `400` (`VALIDATION_ERROR`/`SERVICE_INACTIVE`/`OUTSIDE_OPERATIONAL_HOURS`), `404`, `409` (`SLOT_ALREADY_BOOKED`/`TABLES_FULL`), `429` (`RATE_LIMITED`).
+- Issue #43: usaha `restaurant-cafe` memakai `booking_mode: "table_capacity"` — booking paralel diterima selama `available_tables > 0`, request boleh memuat `jumlah_tamu` (1-50), dan response booking/tiket/riwayat/antrean memuat `booking_mode`, `jumlah_tamu`, `expires_at`, `cancel_reason`. Profil usaha memuat `category` + `booking_mode`; layanan memuat `total_tables`, `max_guests`, `available_tables` (null untuk `time_slot`); response slots memuat keempat field meja tersebut. Admin `POST/PUT /api/v1/admin/services` menerima `total_tables` (1-500, default 1) dan `max_guests` (1-50 atau null).
+- Auto-cancel 15 menit (semua kategori): booking `menunggu` yang belum check-in sampai `expires_at` (jadwal kedatangan + 15 menit, atau waktu pembuatan + 15 menit bila kedatangan sudah tiba) menjadi `batal` dengan `cancel_reason: "auto_expired_15m"`, dijalankan worker periodik dan lazy sweep di awal transaksi/read booking.
 
 ### 2.5 Tiket & Status Antrean Publik
 `GET /api/v1/bookings/:kode_booking`

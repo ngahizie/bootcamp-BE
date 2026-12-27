@@ -34,6 +34,18 @@ type SlotListResult struct {
 	ServiceID       string
 	DurationMinutes int
 	Slots           []domain.Slot
+	// BookingMode/TotalTables/MaxGuests/AvailableTables untuk
+	// table_capacity (issue #43); AvailableTables nil untuk time_slot.
+	BookingMode     domain.BookingMode
+	TotalTables     int
+	MaxGuests       *int
+	AvailableTables *int
+}
+
+// tableBookingCounter adalah kontrak opsional hitung meja terpakai;
+// repository booking produksi mengimplementasikannya.
+type tableBookingCounter interface {
+	CountActiveTableBookings(ctx context.Context, businessID, serviceID, date string) (int, error)
 }
 
 // SlotService melayani daftar slot kosong publik: memvalidasi usaha dan
@@ -107,6 +119,28 @@ func (s *SlotService) ListSlots(ctx context.Context, slug, serviceID, date strin
 	if err != nil {
 		return SlotListResult{}, err
 	}
+	bookingMode := business.BookingMode
+	if bookingMode == "" {
+		bookingMode = domain.BookingModeTimeSlot
+	}
+	var availableTables *int
+	if bookingMode == domain.BookingModeTableCapacity {
+		// Booking meja paralel tidak mengunci slot waktu; ketersediaan
+		// ditentukan sisa meja, bukan overlap jam (issue #43).
+		bookings = nil
+		active := 0
+		if counter, ok := s.bookings.(tableBookingCounter); ok {
+			active, err = counter.CountActiveTableBookings(ctx, business.ID, service.ID, date)
+			if err != nil {
+				return SlotListResult{}, err
+			}
+		}
+		available := service.TotalTables - active
+		if available < 0 {
+			available = 0
+		}
+		availableTables = &available
+	}
 	computed, err := ComputeSlots(SlotEngineInput{
 		Business:               business,
 		ServiceDurationMinutes: service.DurasiMenit,
@@ -119,12 +153,20 @@ func (s *SlotService) ListSlots(ctx context.Context, slug, serviceID, date strin
 	if err != nil {
 		return SlotListResult{}, err
 	}
+	slots := computed.Slots
+	if availableTables != nil && *availableTables == 0 {
+		slots = []domain.Slot{}
+	}
 	return SlotListResult{
 		Date:            date,
 		IsHoliday:       computed.IsHoliday,
 		HolidayReason:   computed.HolidayReason,
 		ServiceID:       service.ID,
 		DurationMinutes: service.DurasiMenit,
-		Slots:           computed.Slots,
+		Slots:           slots,
+		BookingMode:     bookingMode,
+		TotalTables:     service.TotalTables,
+		MaxGuests:       service.MaxGuests,
+		AvailableTables: availableTables,
 	}, nil
 }

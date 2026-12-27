@@ -39,6 +39,29 @@ func ValidBookingTransition(from, to BookingStatus) bool {
 	}
 }
 
+// BookingMode adalah cara usaha menjual ketersediaan (issue #43).
+// restaurant-cafe memakai table_capacity (jumlah meja), kategori lain
+// memakai time_slot (satu booking aktif per rentang waktu).
+type BookingMode string
+
+// Mode booking yang dikenal sistem.
+const (
+	BookingModeTimeSlot      BookingMode = "time_slot"
+	BookingModeTableCapacity BookingMode = "table_capacity"
+)
+
+// CancelReason adalah alasan pembatalan booking (issue #43). Nilai string
+// mengikuti kolom bookings.cancel_reason.
+type CancelReason string
+
+// Alasan pembatalan yang dikenal sistem.
+const (
+	CancelReasonCustomer    CancelReason = "customer_cancel"
+	CancelReasonOwner       CancelReason = "owner_cancel"
+	CancelReasonAutoExpired CancelReason = "auto_expired_15m"
+	CancelReasonStoreClosed CancelReason = "store_closed"
+)
+
 // BookingSource adalah sumber booking sesuai kolom bookings.sumber.
 type BookingSource string
 
@@ -67,6 +90,10 @@ type Booking struct {
 	JamSelesai    string
 	Status        BookingStatus
 	Sumber        BookingSource
+	BookingMode   BookingMode
+	JumlahTamu    *int
+	ExpiresAt     *time.Time
+	CancelReason  *CancelReason
 	Service       Service
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
@@ -132,13 +159,17 @@ func FormatMinutes(minutes int) string {
 // (issue #28). Sengaja tanpa no_wa/catatan agar response riwayat tidak
 // membawa PII yang tidak dibutuhkan tab Aktivitas.
 type CustomerBooking struct {
-	ID          string
-	KodeBooking string
-	NamaUsaha   string
-	NamaLayanan string
-	Status      BookingStatus
-	Tanggal     string
-	JamMulai    string
-	JamSelesai  string
-	CreatedAt   time.Time
+	ID           string
+	KodeBooking  string
+	NamaUsaha    string
+	NamaLayanan  string
+	Status       BookingStatus
+	Tanggal      string
+	JamMulai     string
+	JamSelesai   string
+	BookingMode  BookingMode
+	JumlahTamu   *int
+	ExpiresAt    *time.Time
+	CancelReason *CancelReason
+	CreatedAt    time.Time
 }

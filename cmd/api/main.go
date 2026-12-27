@@ -15,6 +15,7 @@ import (
 	"github.com/ngahizie/bootcamp-be/internal/config"
 	"github.com/ngahizie/bootcamp-be/internal/database"
 	"github.com/ngahizie/bootcamp-be/internal/middleware"
+	"github.com/ngahizie/bootcamp-be/internal/repository"
 	"github.com/ngahizie/bootcamp-be/internal/router"
 )
 
@@ -25,6 +26,9 @@ const (
 	serverIdleTimeout       = 60 * time.Second
 	serverMaxHeaderBytes    = 1 << 20
 	shutdownTimeout         = 10 * time.Second
+	// autoCancelSweepInterval adalah jeda worker auto-cancel booking
+	// menunggu kedaluwarsa (issue #43); jalur baca/tulis juga lazy sweep.
+	autoCancelSweepInterval = time.Minute
 )
 
 func main() {
@@ -55,6 +59,8 @@ func run() error {
 	if err := database.Ping(ctx, pool); err != nil {
 		logger.Warn("database not reachable at startup", slog.String("error", err.Error()))
 	}
+
+	go runAutoCancelWorker(ctx, repository.NewBookingRepository(pool), logger)
 
 	httpServer := &http.Server{
 		Addr:              cfg.Addr(),
@@ -93,6 +99,31 @@ func run() error {
 		}
 		logger.Info("http server stopped")
 		return nil
+	}
+}
+
+// runAutoCancelWorker membatalkan booking menunggu yang expires_at-nya
+// lewat setiap menit sampai context shutdown dibatalkan (issue #43).
+// Kegagalan satu sweep hanya di-log; sweep berikutnya mencoba lagi.
+func runAutoCancelWorker(ctx context.Context, bookings *repository.BookingRepository, logger *slog.Logger) {
+	ticker := time.NewTicker(autoCancelSweepInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			cancelled, err := bookings.ExpireOverdueBookings(ctx)
+			if err != nil {
+				if ctx.Err() == nil {
+					logger.Warn("auto-cancel sweep failed", slog.String("error", err.Error()))
+				}
+				continue
+			}
+			if cancelled > 0 {
+				logger.Info("auto-cancelled overdue bookings", slog.Int64("count", cancelled))
+			}
+		}
 	}
 }
 
