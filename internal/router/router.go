@@ -106,7 +106,7 @@ func New(deps Dependencies) http.Handler {
 		r.Get("/api/v1/businesses/{slug}", publicHandler.GetBusinessProfile)
 		// Direktori UMKM publik: search, filter kategori, urut rating/jarak,
 		// paginasi page/limit, rate limit per IP (issue #38).
-		r.With(middleware.RateLimit(deps.Config.RateLimitDirectoryPerMin, deps.Config.TrustedProxies)).
+		r.With(middleware.RateLimit(deps.Config.RateLimitDirectoryPerMin, proxyTrust)).
 			Get("/api/v1/public/businesses", directoryHandler.List)
 		// Daftar slot kosong publik, rate limit per IP (issue #13).
 		r.With(middleware.RateLimit(deps.Config.RateLimitSlotsPerMin, proxyTrust)).

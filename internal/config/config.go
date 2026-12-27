@@ -39,7 +39,6 @@ const (
 // Config menyimpan seluruh konfigurasi aplikasi yang sudah divalidasi.
 // Nilai secret (JWTSecret, DatabaseURL) tidak boleh dicetak ke log atau response.
 type Config struct {
-feat/38-pagination-rate-limit
 	AppEnv                   string
 	AppPort                  int
 	AppTimezone              string
@@ -58,28 +57,6 @@ feat/38-pagination-rate-limit
 	RateLimitTicketPerMin    int
 	RateLimitDirectoryPerMin int
 	TrustedProxies           []netip.Prefix
-	LogLevel                 string
-	DBMaxConns               int32
-	GoogleClientID           string
-	GoogleClientSecret       string
-=======
-	AppEnv                 string
-	AppPort                int
-	AppTimezone            string
-	Location               *time.Location
-	DatabaseURL            string
-	JWTSecret              string
-	JWTExpiresHours        int
-	CookieSecure           bool
-	CookieSameSite         string
-	CORSAllowedOrigins     []string
-	BookingBufferMinutes   int
-	SlotGranularityMinutes int
-	RateLimitBookingPerMin int
-	RateLimitLoginPerMin   int
-	RateLimitSlotsPerMin   int
-	RateLimitTicketPerMin  int
-	TrustedProxies         []netip.Prefix
 	// TrustedProxyVercel: TRUSTED_PROXIES memuat token "vercel" (opt-in
 	// hanya untuk deployment Vercel, lihat middleware.ProxyTrust).
 	TrustedProxyVercel bool
@@ -87,7 +64,6 @@ feat/38-pagination-rate-limit
 	DBMaxConns         int32
 	GoogleClientID     string
 	GoogleClientSecret string
-main
 }
 
 // Load membaca environment variable (plus .env untuk non-produksi) lalu memvalidasinya.
