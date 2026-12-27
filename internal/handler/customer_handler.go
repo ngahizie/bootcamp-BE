@@ -218,6 +218,7 @@ func (h *CustomerHandler) UpdateMe(w http.ResponseWriter, r *http.Request) {
 type customerBookingResponse struct {
 	ID           string  `json:"id"`
 	KodeBooking  string  `json:"kode_booking"`
+	BusinessSlug string  `json:"business_slug"`
 	NamaUsaha    string  `json:"nama_usaha"`
 	NamaLayanan  string  `json:"nama_layanan"`
 	Status       string  `json:"status"`
@@ -268,7 +269,7 @@ func (h *CustomerHandler) ListBookings(w http.ResponseWriter, r *http.Request) {
 	items := make([]customerBookingResponse, 0, len(bookings))
 	for _, b := range bookings {
 		items = append(items, customerBookingResponse{
-			ID: b.ID, KodeBooking: b.KodeBooking, NamaUsaha: b.NamaUsaha,
+			ID: b.ID, KodeBooking: b.KodeBooking, BusinessSlug: b.BusinessSlug, NamaUsaha: b.NamaUsaha,
 			NamaLayanan: b.NamaLayanan, Status: string(b.Status),
 			Tanggal: b.Tanggal, JamMulai: b.JamMulai, JamSelesai: b.JamSelesai,
 			WaktuMulai:   b.Tanggal + "T" + b.JamMulai + ":00",

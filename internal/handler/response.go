@@ -45,6 +45,9 @@ func writeServiceError(w http.ResponseWriter, r *http.Request, logger *slog.Logg
 		WriteError(w, http.StatusNotFound, "NOT_FOUND", "Resource tidak ditemukan", nil)
 	case errors.Is(err, domain.ErrServiceInactive):
 		WriteError(w, http.StatusBadRequest, "SERVICE_INACTIVE", "Layanan tidak aktif", nil)
+	case errors.Is(err, domain.ErrStoreClosed):
+		WriteError(w, http.StatusBadRequest, "STORE_CLOSED",
+			"Toko sedang tutup dan tidak menerima booking baru", nil)
 	case errors.Is(err, domain.ErrSlotConflict):
 		WriteError(w, http.StatusConflict, "SLOT_ALREADY_BOOKED",
 			"Maaf, slot jam ini baru saja terisi. Silakan pilih jam lain", nil)

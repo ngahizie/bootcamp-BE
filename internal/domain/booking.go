@@ -164,6 +164,7 @@ func FormatMinutes(minutes int) string {
 type CustomerBooking struct {
 	ID           string
 	KodeBooking  string
+	BusinessSlug string
 	NamaUsaha    string
 	NamaLayanan  string
 	Status       BookingStatus

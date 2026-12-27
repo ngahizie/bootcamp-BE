@@ -139,12 +139,13 @@ func (r *CustomerRepository) ListBookingsByCustomerID(
 	ctx context.Context, customerID string, limit, offset int,
 ) ([]domain.CustomerBooking, error) {
 	// Lazy auto-cancel agar riwayat pelanggan langsung menampilkan batal
-	// untuk booking menunggu yang kedaluwarsa (issue #43).
+	// untuk booking menunggu yang kedaluwarsa (issue #43); sweep terbatas
+	// usaha yang punya booking pelanggan ini.
 	if err := expireOverdueForCustomer(ctx, r.pool, customerID); err != nil {
 		return nil, err
 	}
 	rows, err := r.pool.Query(ctx, `
-		SELECT b.id::text, b.kode_booking, biz.nama_usaha, s.nama_layanan,
+		SELECT b.id::text, b.kode_booking, biz.slug, biz.nama_usaha, s.nama_layanan,
 		       b.status, b.tanggal::text,
 		       to_char(b.jam_mulai, 'HH24:MI'), to_char(b.jam_selesai, 'HH24:MI'),
 		       b.booking_mode, b.jumlah_tamu, b.expires_at, b.cancel_reason,
@@ -164,7 +165,7 @@ func (r *CustomerRepository) ListBookingsByCustomerID(
 		var b domain.CustomerBooking
 		var status, bookingMode string
 		var cancelReason *string
-		if err := rows.Scan(&b.ID, &b.KodeBooking, &b.NamaUsaha, &b.NamaLayanan,
+		if err := rows.Scan(&b.ID, &b.KodeBooking, &b.BusinessSlug, &b.NamaUsaha, &b.NamaLayanan,
 			&status, &b.Tanggal, &b.JamMulai, &b.JamSelesai,
 			&bookingMode, &b.JumlahTamu, &b.ExpiresAt, &cancelReason,
 			&b.CreatedAt); err != nil {

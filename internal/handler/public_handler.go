@@ -48,9 +48,17 @@ type fullBusinessResponse struct {
 	Category             *string  `json:"category"`
 	BookingMode          string   `json:"booking_mode"`
 	Timezone             string   `json:"timezone"`
+	FotoUtama            *string  `json:"foto_utama"`
+	GaleriFoto           []string `json:"galeri_foto"`
+	StatusToko           string   `json:"status_toko"`
+	TutupSampaiTanggal   *string  `json:"tutup_sampai_tanggal"`
 }
 
 func toFullBusinessResponse(business domain.Business) fullBusinessResponse {
+	statusToko := string(business.StatusToko)
+	if statusToko == "" {
+		statusToko = string(domain.StatusTokoOpen)
+	}
 	return fullBusinessResponse{
 		ID:                   business.ID,
 		Slug:                 business.Slug,
@@ -69,6 +77,10 @@ func toFullBusinessResponse(business domain.Business) fullBusinessResponse {
 		Category:             business.Category,
 		BookingMode:          bookingModeOrDefault(business.BookingMode),
 		Timezone:             business.Timezone,
+		FotoUtama:            business.FotoUtama,
+		GaleriFoto:           nonNilStrings(business.GaleriFoto),
+		StatusToko:           statusToko,
+		TutupSampaiTanggal:   business.TutupSampaiTanggal,
 	}
 }
 

@@ -11,6 +11,11 @@ var ErrNotFound = errors.New("not found")
 // 400 SERVICE_INACTIVE sesuai kontrak API.
 var ErrServiceInactive = errors.New("service inactive")
 
+// ErrStoreClosed dikembalikan saat usaha berstatus tutup (closed atau
+// closing_after_queue untuk tanggal hari ini) sehingga tidak menerima
+// booking baru (issue #35). Handler memetakannya menjadi 400 STORE_CLOSED.
+var ErrStoreClosed = errors.New("store closed")
+
 // ErrOutsideOperationalHours dikembalikan saat tanggal/jam booking berada
 // di hari libur, tanggal lampau, di luar jam operasional, memotong jam
 // istirahat, tidak sejajar granularitas slot, atau melanggar buffer hari
