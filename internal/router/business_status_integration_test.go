@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -234,11 +236,14 @@ func TestBusinessMediaAndStatusEndpoints_EndToEnd(t *testing.T) {
 		}
 	}
 
-	// 7. close_finish_queue: status closing_after_queue, booking baru hari ini
-	// ditolak (STORE_CLOSED), slot hari ini kosong, booking tanggal mendatang tetap bisa.
+	// 7. close_finish_queue: status closing_after_queue dengan
+	// tutup_sampai_tanggal = besok (kedaluwarsa otomatis), booking baru hari
+	// ini ditolak (STORE_CLOSED), slot hari ini kosong, booking tanggal
+	// mendatang tetap bisa.
 	res, env := patchBusinessStatus(t, handler, session, `{"action":"close_finish_queue"}`, testOrigin)
 	if res.StatusCode != http.StatusOK || env.Data.Business.StatusToko != "closing_after_queue" ||
-		env.Data.Business.TutupSampaiTanggal != nil || env.Data.CancelledCount != 0 {
+		env.Data.Business.TutupSampaiTanggal == nil || *env.Data.Business.TutupSampaiTanggal != tomorrow ||
+		env.Data.CancelledCount != 0 {
 		t.Fatalf("close_finish_queue status %d env %+v", res.StatusCode, env)
 	}
 	rec = doRequest(t, handler, http.MethodGet,
@@ -389,5 +394,101 @@ func TestBusinessMediaAndStatusEndpoints_EndToEnd(t *testing.T) {
 	}
 	if statusB != "open" || fotoB != nil {
 		t.Errorf("business B berubah oleh admin A: status=%q foto=%v", statusB, fotoB)
+	}
+}
+
+// TestBusinessStatusEndpoint_CloseCancelAllVsConcurrentBooking membuktikan
+// perbaikan race review PR #39: close_cancel_all berjalan bersamaan dengan
+// booking baru untuk tanggal yang sama. Transaksi booking mengunci baris
+// businesses (FOR UPDATE) sehingga kedua transaksi terserialisasi; hasilnya
+// booking baru selalu ditolak STORE_CLOSED atau sudah ikut dibatalkan, tidak
+// pernah tersisa booking aktif di toko tertutup.
+func TestBusinessStatusEndpoint_CloseCancelAllVsConcurrentBooking(t *testing.T) {
+	handler, pool, session, activeServiceA, _ := setupIntegrationRouter(t)
+	ctx := context.Background()
+
+	var businessA string
+	if err := pool.QueryRow(ctx, `SELECT id::text FROM businesses WHERE slug = 'usaha-a'`).Scan(&businessA); err != nil {
+		t.Fatalf("ambil business A: %v", err)
+	}
+	date := nextNonMonday(14)
+	rounds := 6
+	for round := 0; round < rounds; round++ {
+		res, env := patchBusinessStatus(t, handler, session, `{"action":"reopen_now"}`, testOrigin)
+		if res.StatusCode != http.StatusOK || env.Data.Business.StatusToko != "open" {
+			t.Fatalf("round %d reopen_now status %d env %+v", round, res.StatusCode, env)
+		}
+
+		// Jam & WA berbeda tiap ronde agar tidak bentrok slot/batas WA.
+		jam := fmt.Sprintf("%02d:%02d", 9+round/2, (round%2)*30)
+		wa := fmt.Sprintf("0812345678%02d", 10+round)
+		bookingBody := marshalPayload(t, publicBookingPayload(
+			"usaha-a", activeServiceA, date, jam, "Konkuren", wa))
+		closeBody := `{"action":"close_cancel_all","date":"` + date + `"}`
+
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		var bookingRec, closeRec *httptest.ResponseRecorder
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/bookings", strings.NewReader(bookingBody))
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			bookingRec = rec
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			req := httptest.NewRequest(http.MethodPatch, "/api/v1/admin/business/status", strings.NewReader(closeBody))
+			req.Header.Set("Content-Type", "application/json")
+			req.AddCookie(session)
+			req.Header.Set("Origin", testOrigin)
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			closeRec = rec
+		}()
+		close(start)
+		wg.Wait()
+
+		if closeRec.Code != http.StatusOK {
+			t.Fatalf("round %d close_cancel_all status %d body %s", round, closeRec.Code, closeRec.Body.String())
+		}
+		var bookingEnv publicBookingEnvelope
+		_ = json.Unmarshal(bookingRec.Body.Bytes(), &bookingEnv)
+		switch bookingRec.Code {
+		case http.StatusCreated:
+			// Booking menang lebih dulu: close_cancel_all wajib membatalkannya.
+			var kode, status string
+			if err := pool.QueryRow(ctx,
+				`SELECT kode_booking, status FROM bookings WHERE kode_booking = $1`,
+				bookingEnv.Data.KodeBooking).Scan(&kode, &status); err != nil {
+				t.Fatalf("round %d cek booking %s: %v", round, bookingEnv.Data.KodeBooking, err)
+			}
+			if status != "batal" {
+				t.Errorf("round %d booking %s lolos aktif setelah close_cancel_all: status %q",
+					round, kode, status)
+			}
+		case http.StatusBadRequest:
+			if bookingEnv.Error.Code != "STORE_CLOSED" {
+				t.Errorf("round %d booking ditolak code %q, want STORE_CLOSED (body %s)",
+					round, bookingEnv.Error.Code, bookingRec.Body.String())
+			}
+		default:
+			t.Fatalf("round %d booking status %d body %s", round, bookingRec.Code, bookingRec.Body.String())
+		}
+
+		var active int
+		if err := pool.QueryRow(ctx, `
+			SELECT count(*) FROM bookings
+			WHERE business_id = $1 AND tanggal = $2::date AND status IN ('menunggu', 'sedang_dilayani')`,
+			businessA, date).Scan(&active); err != nil {
+			t.Fatalf("round %d hitung booking aktif: %v", round, err)
+		}
+		if active != 0 {
+			t.Errorf("round %d masih ada %d booking aktif di toko tertutup", round, active)
+		}
 	}
 }

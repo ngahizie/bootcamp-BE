@@ -197,7 +197,7 @@ func TestBusinessService_UpdateBusinessStatusActions(t *testing.T) {
 	}{
 		{
 			name: "close_finish_queue", input: BusinessStatusInput{Action: "close_finish_queue"},
-			wantStatus: domain.StatusTokoClosingAfterQueue,
+			wantStatus: domain.StatusTokoClosingAfterQueue, wantTutup: "2026-12-28",
 		},
 		{
 			name: "close_cancel_all default hari ini", input: BusinessStatusInput{Action: "close_cancel_all"},

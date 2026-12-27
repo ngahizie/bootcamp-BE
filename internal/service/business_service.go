@@ -28,6 +28,7 @@ type BusinessStore interface {
 	GetBySlug(ctx context.Context, slug string) (domain.Business, error)
 	GetByID(ctx context.Context, businessID string) (domain.Business, error)
 	UpdateSettings(ctx context.Context, business domain.Business) (domain.Business, error)
+	UpdateSettingsLocked(ctx context.Context, businessID string, prepare func(current domain.Business) (domain.Business, error)) (domain.Business, error)
 	UpdateBusinessStatus(ctx context.Context, change domain.BusinessStatusChange) (domain.Business, int, error)
 }
 
@@ -135,16 +136,18 @@ func (s *BusinessService) GetAdminBusiness(ctx context.Context, businessID strin
 // Input tidak valid menghasilkan *domain.ValidationError dengan detail per
 // field; perubahan jam/libur tidak membatalkan booking lama (tanpa auto-cancel).
 func (s *BusinessService) UpdateAdminBusiness(ctx context.Context, businessID string, input UpdateBusinessInput) (domain.Business, error) {
-	current, err := s.businesses.GetByID(ctx, businessID)
-	if err != nil {
-		return domain.Business{}, err
-	}
-	business, details := validateBusinessInput(businessID, input)
-	mergeBusinessMediaAndStatus(&business, current, input, details)
-	if len(details) > 0 {
-		return domain.Business{}, &domain.ValidationError{Details: details}
-	}
-	return s.businesses.UpdateSettings(ctx, business)
+	// Baca nilai terbaru, gabung, dan tulis dalam satu transaksi terkunci
+	// (UpdateSettingsLocked) agar perubahan status dari PATCH
+	// /admin/business/status tidak tertimpa nilai lama PUT.
+	return s.businesses.UpdateSettingsLocked(ctx, businessID,
+		func(current domain.Business) (domain.Business, error) {
+			business, details := validateBusinessInput(businessID, input)
+			mergeBusinessMediaAndStatus(&business, current, input, details)
+			if len(details) > 0 {
+				return domain.Business{}, &domain.ValidationError{Details: details}
+			}
+			return business, nil
+		})
 }
 
 // mergeBusinessMediaAndStatus menggabungkan field opsional foto/status pada
@@ -253,8 +256,9 @@ func validateTutupSampaiTanggal(value string, details map[string]string) *string
 }
 
 // UpdateBusinessStatus menjalankan aksi status toko (issue #35):
-//   - close_finish_queue: status closing_after_queue, booking baru hari ini
-//     ditolak, antrean aktif tetap bisa diselesaikan;
+//   - close_finish_queue: status closing_after_queue dengan
+//     tutup_sampai_tanggal = besok (booking baru ditolak sampai besok, antrean
+//     aktif tetap bisa diselesaikan, lalu toko otomatis menerima booking lagi);
 //   - close_cancel_all: status closed dan seluruh booking aktif pada tanggal
 //     terkait (date atau hari ini) dibatalkan atomik, mengembalikan jumlahnya;
 //   - reopen_now: status open, hapus tutup_sampai_tanggal dan libur khusus hari ini;
@@ -297,7 +301,12 @@ func (s *BusinessService) UpdateBusinessStatus(
 	change := domain.BusinessStatusChange{BusinessID: businessID}
 	switch action {
 	case "close_finish_queue":
+		// closing_after_queue menolak booking baru hari ini dan kedaluwarsa
+		// otomatis besok: tutup_sampai_tanggal diisi besok, sama seperti
+		// reopen_tomorrow, sehingga toko kembali menerima booking tanpa aksi
+		// admin (issue #35 review).
 		change.Status = domain.StatusTokoClosingAfterQueue
+		change.TutupSampaiTanggal = addDays(today, 1)
 	case "close_cancel_all":
 		change.Status = domain.StatusTokoClosed
 		change.CancelBookingsDate = date

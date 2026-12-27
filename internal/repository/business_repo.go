@@ -53,6 +53,56 @@ func (r *BusinessRepository) GetByID(ctx context.Context, businessID string) (do
 // pada libur khusus tidak ada di kontrak API, sehingga penggantian set
 // mengosongkannya.
 func (r *BusinessRepository) UpdateSettings(ctx context.Context, business domain.Business) (domain.Business, error) {
+	var updated domain.Business
+	err := database.WithinTx(ctx, r.pool, func(tx pgx.Tx) error {
+		var err error
+		updated, err = updateSettingsTx(ctx, tx, business)
+		return err
+	})
+	if err != nil {
+		return domain.Business{}, err
+	}
+	return updated, nil
+}
+
+// UpdateSettingsLocked menjalankan UpdateSettings di dalam satu transaksi
+// yang mengunci baris businesses (SELECT ... FOR UPDATE) dan memuat nilai
+// terbaru lebih dulu, lalu memanggil prepare(current) untuk menghasilkan data
+// final. Perubahan status toko dari PATCH /admin/business/status yang commit
+// di antara baca dan tulis tidak tertimpa nilai lama PUT. Error dari prepare
+// (mis. *domain.ValidationError) membatalkan transaksi tanpa perubahan; usaha
+// yang tidak ada menghasilkan domain.ErrNotFound.
+func (r *BusinessRepository) UpdateSettingsLocked(
+	ctx context.Context, businessID string,
+	prepare func(current domain.Business) (domain.Business, error),
+) (domain.Business, error) {
+	var updated domain.Business
+	err := database.WithinTx(ctx, r.pool, func(tx pgx.Tx) error {
+		current, err := scanBusiness(tx.QueryRow(ctx,
+			businessSelect+"WHERE id = $1 FOR UPDATE", businessID))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("lock business: %w", err)
+		}
+		if err := loadHolidays(ctx, tx, &current); err != nil {
+			return err
+		}
+		next, err := prepare(current)
+		if err != nil {
+			return err
+		}
+		updated, err = updateSettingsTx(ctx, tx, next)
+		return err
+	})
+	if err != nil {
+		return domain.Business{}, err
+	}
+	return updated, nil
+}
+
+func updateSettingsTx(ctx context.Context, tx pgx.Tx, business domain.Business) (domain.Business, error) {
 	galeri := business.GaleriFoto
 	if galeri == nil {
 		galeri = []string{}
@@ -61,43 +111,35 @@ func (r *BusinessRepository) UpdateSettings(ctx context.Context, business domain
 	if err != nil {
 		return domain.Business{}, fmt.Errorf("marshal galeri_foto: %w", err)
 	}
-	var updated domain.Business
-	err = database.WithinTx(ctx, r.pool, func(tx pgx.Tx) error {
-		row := tx.QueryRow(ctx, `
-			UPDATE businesses
-			SET nama_usaha = $2, deskripsi = $3, alamat = $4, link_gmaps = $5,
-			    no_wa = $6, jam_buka = $7::time, jam_tutup = $8::time,
-			    jam_istirahat_mulai = $9::time, jam_istirahat_selesai = $10::time,
-			    enable_staff_selection = $11, foto_utama = $12,
-			    galeri_foto = $13::jsonb, status_toko = $14,
-			    tutup_sampai_tanggal = $15::date, updated_at = NOW()
-			WHERE id = $1
-			RETURNING `+businessColumns,
-			business.ID, business.NamaUsaha, business.Deskripsi, business.Alamat,
-			business.LinkGmaps, business.NoWA, business.JamBuka, business.JamTutup,
-			business.JamIstirahatMulai, business.JamIstirahatSelesai,
-			business.EnableStaffSelection, business.FotoUtama,
-			string(galeriJSON), string(business.StatusToko), business.TutupSampaiTanggal,
-		)
-		scanned, err := scanBusiness(row)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return domain.ErrNotFound
-		}
-		if err != nil {
-			return fmt.Errorf("update business: %w", err)
-		}
-		if err := replaceHolidays(ctx, tx, business); err != nil {
-			return err
-		}
-		updated = scanned
-		updated.HariLiburRutin = business.HariLiburRutin
-		updated.TanggalLiburKhusus = business.TanggalLiburKhusus
-		return nil
-	})
+	row := tx.QueryRow(ctx, `
+		UPDATE businesses
+		SET nama_usaha = $2, deskripsi = $3, alamat = $4, link_gmaps = $5,
+		    no_wa = $6, jam_buka = $7::time, jam_tutup = $8::time,
+		    jam_istirahat_mulai = $9::time, jam_istirahat_selesai = $10::time,
+		    enable_staff_selection = $11, foto_utama = $12,
+		    galeri_foto = $13::jsonb, status_toko = $14,
+		    tutup_sampai_tanggal = $15::date, updated_at = NOW()
+		WHERE id = $1
+		RETURNING `+businessColumns,
+		business.ID, business.NamaUsaha, business.Deskripsi, business.Alamat,
+		business.LinkGmaps, business.NoWA, business.JamBuka, business.JamTutup,
+		business.JamIstirahatMulai, business.JamIstirahatSelesai,
+		business.EnableStaffSelection, business.FotoUtama,
+		string(galeriJSON), string(business.StatusToko), business.TutupSampaiTanggal,
+	)
+	scanned, err := scanBusiness(row)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.Business{}, domain.ErrNotFound
+	}
 	if err != nil {
+		return domain.Business{}, fmt.Errorf("update business: %w", err)
+	}
+	if err := replaceHolidays(ctx, tx, business); err != nil {
 		return domain.Business{}, err
 	}
-	return updated, nil
+	scanned.HariLiburRutin = business.HariLiburRutin
+	scanned.TanggalLiburKhusus = business.TanggalLiburKhusus
+	return scanned, nil
 }
 
 // UpdateBusinessStatus menerapkan perubahan status toko (issue #35) dalam

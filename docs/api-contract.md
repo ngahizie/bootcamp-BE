@@ -34,7 +34,7 @@ Kontrak resmi antara `bootcamp-BE` dan `bootcamp-FE`. Mengikuti `../Docs/api-con
 |---|---|---|
 | 400 | `VALIDATION_ERROR` | Payload/query/path tidak valid (nama, WA, format tanggal/jam, UUID, field tidak dikenal, body terlalu besar) |
 | 400 | `SERVICE_INACTIVE` | Layanan tidak ada/nonaktif untuk usaha tersebut |
-| 400 | `STORE_CLOSED` | Usaha sedang tutup (`status_toko=closed`, atau `closing_after_queue` untuk booking hari ini) sehingga tidak menerima booking baru |
+| 400 | `STORE_CLOSED` | Usaha sedang tutup (`status_toko=closed`, atau `closing_after_queue` selama tanggal booking sebelum `tutup_sampai_tanggal`) sehingga tidak menerima booking baru |
 | 400 | `OUTSIDE_OPERATIONAL_HOURS` | Tanggal libur, di luar jam buka/tutup, memotong istirahat, atau melanggar buffer waktu |
 | 400 | `INVALID_STATUS_TRANSITION` | Transisi status tidak diizinkan |
 | 401 | `UNAUTHORIZED` | Cookie/token hilang, tidak valid, atau kedaluwarsa |
@@ -105,6 +105,7 @@ Response `200`:
 - `tanggal_libur_khusus`: array string `YYYY-MM-DD` terurut.
 - `foto_utama`: URL `https://` maks 500 karakter atau `null`; `galeri_foto`: array maks 6 URL `https://` (tidak pernah `null`, kosong → `[]`).
 - `status_toko`: `open` | `closing_after_queue` | `closed`; `tutup_sampai_tanggal`: `YYYY-MM-DD` atau `null` (toko efektif menerima booking lagi mulai tanggal tersebut).
+- `status_toko` adalah status **tersimpan**; FE menghitung status efektif dengan `tutup_sampai_tanggal`: bila `status_toko` `closed`/`closing_after_queue` dan tanggal hari ini (zona waktu usaha) sudah `>= tutup_sampai_tanggal`, usaha efektif buka kembali walaupun `status_toko` belum diubah (backend tetap menolak booking untuk tanggal sebelum `tutup_sampai_tanggal`).
 - Hanya layanan `is_active=true` yang dikembalikan.
 - `no_wa` usaha adalah nomor publik usaha (bukan nomor pelanggan).
 
@@ -114,7 +115,7 @@ Response `200`:
 - Query wajib keduanya; `service_id` harus layanan aktif milik usaha; `date` format valid.
 - Kandidat slot setiap `SLOT_GRANULARITY_MINUTES` (default 15 menit) mulai `jam_buka`; hanya slot yang seluruh rentang `[jam_mulai, jam_selesai)` valid sesuai `prd.md` §4.1 yang dikembalikan.
 - Tanggal lampau/libur: `is_holiday` atau `slots: []` (tanggal lampau → `slots: []`).
-- Toko tutup (`status_toko=closed` untuk tanggal sebelum `tutup_sampai_tanggal`, atau `closing_after_queue` untuk tanggal hari ini): `is_holiday=false` dan `slots: []` (bukan hari libur, hanya tidak ada slot baru).
+- Toko tutup (`status_toko=closed` atau `closing_after_queue` dengan `tutup_sampai_tanggal`, untuk tanggal sebelum `tutup_sampai_tanggal`; tanpa tanggal: `closed` semua tanggal, `closing_after_queue` hanya hari ini): `is_holiday=false` dan `slots: []` (bukan hari libur, hanya tidak ada slot baru).
 - Response `200`:
 ```json
 {
@@ -368,7 +369,7 @@ Request:
 ```
 - `no_wa` dan `catatan` opsional; `no_wa` kosong → NULL; jika diisi wajib valid & dinormalisasi.
 - Response `201`: objek booking admin lengkap (lihat 4.1) dengan `sumber: "walk_in"`, `no_wa` null/628xxx.
-- Error sama dengan booking online (layanan, waktu, bentrok, batas WA jika no_wa diisi).
+- Error sama dengan booking online (layanan, waktu, bentrok, batas WA jika no_wa diisi), termasuk `400 STORE_CLOSED` bila toko sedang tutup.
 
 ### 4.3 Ubah Status
 `PATCH /api/v1/admin/bookings/:id/status`

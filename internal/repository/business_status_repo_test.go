@@ -201,3 +201,58 @@ func TestBusinessRepository_UpdateBusinessStatus(t *testing.T) {
 		t.Errorf("business tidak ada err = %v, want ErrNotFound", err)
 	}
 }
+
+func TestBusinessRepository_UpdateSettingsLocked(t *testing.T) {
+	pool := setupBusinessServiceSchema(t)
+	ctx := context.Background()
+	businessID := insertBusiness(t, pool, "usaha-locked", "Usaha Locked")
+	repo := repository.NewBusinessRepository(pool)
+
+	// prepare menerima nilai terbaru (termasuk libur) dan hasilnya tersimpan.
+	updated, err := repo.UpdateSettingsLocked(ctx, businessID, func(current domain.Business) (domain.Business, error) {
+		if current.StatusToko != domain.StatusTokoOpen || current.NamaUsaha != "Usaha Locked" {
+			t.Errorf("current tidak sesuai: %+v", current)
+		}
+		foto := "https://cdn.example.com/locked.jpg"
+		tutup := "2026-12-31"
+		current.FotoUtama = &foto
+		current.GaleriFoto = []string{"https://cdn.example.com/locked-1.jpg"}
+		current.StatusToko = domain.StatusTokoClosed
+		current.TutupSampaiTanggal = &tutup
+		return current, nil
+	})
+	if err != nil {
+		t.Fatalf("UpdateSettingsLocked: %v", err)
+	}
+	if updated.StatusToko != domain.StatusTokoClosed || updated.FotoUtama == nil ||
+		*updated.FotoUtama != "https://cdn.example.com/locked.jpg" || len(updated.GaleriFoto) != 1 ||
+		updated.TutupSampaiTanggal == nil || *updated.TutupSampaiTanggal != "2026-12-31" {
+		t.Errorf("hasil UpdateSettingsLocked tidak sesuai: %+v", updated)
+	}
+
+	// Error dari prepare membatalkan transaksi: tidak ada perubahan tersimpan.
+	_, err = repo.UpdateSettingsLocked(ctx, businessID, func(current domain.Business) (domain.Business, error) {
+		current.NamaUsaha = "Tidak Boleh Tersimpan"
+		return domain.Business{}, &domain.ValidationError{Details: map[string]string{"nama_usaha": "invalid"}}
+	})
+	var validationErr *domain.ValidationError
+	if !errors.As(err, &validationErr) {
+		t.Fatalf("err = %v, want ValidationError", err)
+	}
+	reloaded, err := repo.GetByID(ctx, businessID)
+	if err != nil {
+		t.Fatalf("GetByID: %v", err)
+	}
+	if reloaded.NamaUsaha != "Usaha Locked" {
+		t.Errorf("perubahan harus dibatalkan saat prepare error, nama = %q", reloaded.NamaUsaha)
+	}
+
+	// Usaha tidak ada -> ErrNotFound tanpa memanggil prepare.
+	if _, err := repo.UpdateSettingsLocked(ctx, "99999999-9999-4999-8999-999999999999",
+		func(current domain.Business) (domain.Business, error) {
+			t.Error("prepare tidak boleh dipanggil untuk usaha yang tidak ada")
+			return current, nil
+		}); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("business tidak ada err = %v, want ErrNotFound", err)
+	}
+}

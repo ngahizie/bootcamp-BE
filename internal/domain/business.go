@@ -57,6 +57,12 @@ type Business struct {
 func (b Business) RejectsNewBooking(date, today string) bool {
 	switch b.StatusToko {
 	case StatusTokoClosingAfterQueue:
+		// closing_after_queue: tolak booking baru sampai tutup_sampai_tanggal
+		// (close_finish_queue menyimpan besok sehingga kedaluwarsa otomatis);
+		// tanpa tanggal, tolak booking hari ini saja.
+		if b.TutupSampaiTanggal != nil && *b.TutupSampaiTanggal != "" {
+			return date < *b.TutupSampaiTanggal
+		}
 		return date <= today
 	case StatusTokoClosed:
 		if b.TutupSampaiTanggal == nil || *b.TutupSampaiTanggal == "" {

@@ -45,6 +45,19 @@ func (f *fakeBusinessStore) UpdateSettings(_ context.Context, business domain.Bu
 	return business, nil
 }
 
+func (f *fakeBusinessStore) UpdateSettingsLocked(
+	ctx context.Context, _ string, prepare func(domain.Business) (domain.Business, error),
+) (domain.Business, error) {
+	if f.err != nil {
+		return domain.Business{}, f.err
+	}
+	business, err := prepare(f.business)
+	if err != nil {
+		return domain.Business{}, err
+	}
+	return f.UpdateSettings(ctx, business)
+}
+
 type fakeActiveServiceLister struct {
 	services   []domain.Service
 	activeOnly bool

@@ -184,8 +184,13 @@ func (r *BookingRepository) CreateBooking(
 ) (domain.Booking, error) {
 	var created domain.Booking
 	err := database.WithinTx(ctx, r.pool, func(tx pgx.Tx) error {
+		// Kunci baris businesses sampai transaksi selesai: PATCH
+		// /admin/business/status (close_cancel_all) mengubah status toko lalu
+		// membatalkan booking aktif pada baris yang sama, sehingga booking
+		// yang memvalidasi status "open" tidak bisa menyelip setelah
+		// pembatalan massal commit (issue #35 review).
 		business, err := scanBusiness(tx.QueryRow(ctx,
-			businessSelect+"WHERE id = $1", params.BusinessID))
+			businessSelect+"WHERE id = $1 FOR UPDATE", params.BusinessID))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return domain.ErrNotFound
 		}

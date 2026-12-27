@@ -79,3 +79,31 @@ func TestSlotEngine_ClosedUntilTomorrowHidesToday(t *testing.T) {
 		t.Error("closed sampai 2026-12-23 harus membuka slot mulai 2026-12-23")
 	}
 }
+
+// TestSlotEngine_ClosingAfterQueueExpiresTomorrow membuktikan closing_after_queue
+// dengan tutup_sampai_tanggal = besok (close_finish_queue) menolak slot hari
+// ini dan menawarkan slot lagi mulai besok (review PR #39).
+func TestSlotEngine_ClosingAfterQueueExpiresTomorrow(t *testing.T) {
+	tutupBesok := "2026-12-23"
+	input := baseSlotInput(30)
+	input.Business.StatusToko = domain.StatusTokoClosingAfterQueue
+	input.Business.TutupSampaiTanggal = &tutupBesok
+	input.Date = "2026-12-22"
+	input.Now = time.Date(2026, 12, 22, 8, 0, 0, 0, jakarta)
+	result, err := ComputeSlots(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Slots) != 0 || result.IsHoliday {
+		t.Errorf("closing_after_queue bertutup besok harus tanpa slot hari ini: %+v", result)
+	}
+
+	input.Date = "2026-12-23"
+	result, err = ComputeSlots(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Slots) == 0 {
+		t.Error("closing_after_queue bertutup 2026-12-23 harus menawarkan slot mulai 2026-12-23")
+	}
+}
