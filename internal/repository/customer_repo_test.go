@@ -124,6 +124,13 @@ func TestCustomerRepository_Integration(t *testing.T) {
 		history[0].NamaUsaha != "Barber A" || history[0].NamaLayanan != "Potong" {
 		t.Fatalf("history = %+v", history)
 	}
+	if history[0].BusinessSlug != "barber-a" {
+		t.Fatalf("business_slug riwayat = %q, want barber-a", history[0].BusinessSlug)
+	}
+	if history[0].BookingMode != nil || history[0].JumlahTamu != nil ||
+		history[0].ExpiresAt != nil || history[0].CancelReason != nil {
+		t.Fatalf("field tanpa kolom skema harus nil: %+v", history[0])
+	}
 	// Linking Google menginvalidasi password lokal lama (anti-squatting):
 	// akun menjadi google-only dan login password lama gagal generik.
 	repo := repository.NewCustomerRepository(pool)

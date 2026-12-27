@@ -14,10 +14,7 @@ const (
 // CORS menerapkan allowlist origin eksplisit dengan credentials hanya untuk origin whitelist.
 // Preflight dari origin asing ditolak 403 tanpa membocorkan konfigurasi allowlist.
 func CORS(allowedOrigins []string) func(http.Handler) http.Handler {
-	allowed := make(map[string]bool, len(allowedOrigins))
-	for _, origin := range allowedOrigins {
-		allowed[strings.TrimSuffix(origin, "/")] = true
-	}
+	allowed := allowedOriginSet(allowedOrigins)
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			origin := strings.TrimSuffix(strings.TrimSpace(r.Header.Get("Origin")), "/")
@@ -31,7 +28,7 @@ func CORS(allowedOrigins []string) func(http.Handler) http.Handler {
 				next.ServeHTTP(w, r)
 				return
 			}
-			if !allowed[origin] {
+			if !originAllowed(allowed, origin) {
 				if isPreflight {
 					writeCORSForbidden(w)
 					return

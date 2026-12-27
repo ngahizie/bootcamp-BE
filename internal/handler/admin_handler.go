@@ -16,6 +16,7 @@ import (
 type AdminBusinessService interface {
 	GetAdminBusiness(ctx context.Context, businessID string) (domain.Business, error)
 	UpdateAdminBusiness(ctx context.Context, businessID string, input service.UpdateBusinessInput) (domain.Business, error)
+	UpdateBusinessStatus(ctx context.Context, businessID string, input service.BusinessStatusInput) (service.BusinessStatusResult, error)
 }
 
 // AdminServiceService adalah kontrak CRUD layanan yang dibutuhkan AdminHandler.
@@ -104,6 +105,10 @@ type updateBusinessRequest struct {
 	TanggalLiburKhusus   *[]string `json:"tanggal_libur_khusus"`
 	EnableStaffSelection *bool     `json:"enable_staff_selection"`
 	JamSlotTerblokir     *[]string `json:"jam_slot_terblokir"`
+	FotoUtama            *string   `json:"foto_utama"`
+	GaleriFoto           *[]string `json:"galeri_foto"`
+	StatusToko           *string   `json:"status_toko"`
+	TutupSampaiTanggal   *string   `json:"tutup_sampai_tanggal"`
 }
 
 // UpdateBusiness melayani PUT /api/v1/admin/business dengan body penuh §4.5.
@@ -133,6 +138,10 @@ func (h *AdminHandler) UpdateBusiness(w http.ResponseWriter, r *http.Request) {
 		TanggalLiburKhusus:   req.TanggalLiburKhusus,
 		EnableStaffSelection: req.EnableStaffSelection,
 		JamSlotTerblokir:     req.JamSlotTerblokir,
+		FotoUtama:            req.FotoUtama,
+		GaleriFoto:           req.GaleriFoto,
+		StatusToko:           req.StatusToko,
+		TutupSampaiTanggal:   req.TutupSampaiTanggal,
 	})
 	if err != nil {
 		writeServiceError(w, r, h.logger, err)
@@ -141,6 +150,48 @@ func (h *AdminHandler) UpdateBusiness(w http.ResponseWriter, r *http.Request) {
 	h.logChange(r, "business settings updated", identity, "")
 	WriteSuccess(w, http.StatusOK, map[string]any{
 		"business": toFullBusinessResponse(business),
+	}, nil)
+}
+
+type updateBusinessStatusRequest struct {
+	Action *string `json:"action"`
+	Date   *string `json:"date"`
+}
+
+// UpdateBusinessStatus melayani PATCH /api/v1/admin/business/status (issue
+// #35): aksi tutup/buka toko dengan penanganan antrean aktif. Tenant selalu
+// dari JWT; body hanya action (wajib) dan date (opsional). Response memuat
+// business terbaru dan cancelled_count (jumlah booking dibatalkan).
+func (h *AdminHandler) UpdateBusinessStatus(w http.ResponseWriter, r *http.Request) {
+	identity, ok := h.identity(w, r)
+	if !ok {
+		return
+	}
+	var req updateBusinessStatusRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeDecodeError(w, err)
+		return
+	}
+	action := ""
+	if req.Action != nil {
+		action = *req.Action
+	}
+	date := ""
+	if req.Date != nil {
+		date = *req.Date
+	}
+	result, err := h.business.UpdateBusinessStatus(r.Context(), identity.BusinessID, service.BusinessStatusInput{
+		Action: action,
+		Date:   date,
+	})
+	if err != nil {
+		writeServiceError(w, r, h.logger, err)
+		return
+	}
+	h.logChange(r, "business status updated", identity, "")
+	WriteSuccess(w, http.StatusOK, map[string]any{
+		"business":        toFullBusinessResponse(result.Business),
+		"cancelled_count": result.CancelledCount,
 	}, nil)
 }
 

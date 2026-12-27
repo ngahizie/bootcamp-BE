@@ -100,20 +100,26 @@ func NewBookingService(
 func (s *BookingService) CreateWalkInBooking(
 	ctx context.Context, businessID string, input CreateBookingInput,
 ) (domain.Booking, error) {
-	return s.createBooking(ctx, businessID, input, domain.BookingSourceWalkIn)
+	return s.createBooking(ctx, businessID, nil, input, domain.BookingSourceWalkIn)
 }
 
 // CreateOnlineBooking membuat booking online pelanggan: no_wa wajib.
-// Endpoint publiknya issue #9; fungsi ini fondasi bersamanya agar online
-// dan walk-in tidak pernah memakai aturan yang berbeda.
+// customerID opsional (issue #49): terisi dari sesi pelanggan terverifikasi
+// agar booking muncul di riwayatnya; nil berarti booking tamu. Nilai bukan
+// UUID kanonis diperlakukan sebagai tamu, bukan error, karena identitas ini
+// tidak pernah berasal dari body request client.
 func (s *BookingService) CreateOnlineBooking(
-	ctx context.Context, businessID string, input CreateBookingInput,
+	ctx context.Context, businessID string, customerID *string, input CreateBookingInput,
 ) (domain.Booking, error) {
-	return s.createBooking(ctx, businessID, input, domain.BookingSourceOnline)
+	if customerID != nil && !isCanonicalUUID(*customerID) {
+		customerID = nil
+	}
+	return s.createBooking(ctx, businessID, customerID, input, domain.BookingSourceOnline)
 }
 
 func (s *BookingService) createBooking(
-	ctx context.Context, businessID string, input CreateBookingInput, source domain.BookingSource,
+	ctx context.Context, businessID string, customerID *string,
+	input CreateBookingInput, source domain.BookingSource,
 ) (domain.Booking, error) {
 	details := map[string]string{}
 
@@ -178,6 +184,7 @@ func (s *BookingService) createBooking(
 	now := s.clock.Now()
 	return s.bookings.CreateBooking(ctx, repository.CreateBookingParams{
 		BusinessID:    businessID,
+		CustomerID:    customerID,
 		ServiceID:     serviceID,
 		Tanggal:       date,
 		StartMinutes:  startMinutes,
@@ -188,6 +195,13 @@ func (s *BookingService) createBooking(
 		Validate: func(business domain.Business, service domain.Service) error {
 			if !service.IsActive {
 				return domain.ErrServiceInactive
+			}
+			location, err := businessLocation(business.Timezone)
+			if err != nil {
+				return err
+			}
+			if business.RejectsNewBooking(date, now.In(location).Format("2006-01-02")) {
+				return domain.ErrStoreClosed
 			}
 			return ValidateBookingWindow(BookingWindowInput{
 				Business:               business,

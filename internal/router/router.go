@@ -69,7 +69,7 @@ func New(deps Dependencies) http.Handler {
 
 		businessRepository := repository.NewBusinessRepository(deps.Pool)
 		serviceRepository := repository.NewServiceRepository(deps.Pool)
-		businessService := service.NewBusinessService(businessRepository, serviceRepository)
+		businessService := service.NewBusinessService(businessRepository, serviceRepository, nil)
 		serviceService := service.NewServiceService(serviceRepository)
 		publicHandler := handler.NewPublicHandler(businessService, deps.Logger)
 		adminHandler := handler.NewAdminHandler(businessService, serviceService, deps.Logger)
@@ -91,7 +91,7 @@ func New(deps Dependencies) http.Handler {
 			nil,
 		)
 		adminBookingHandler := handler.NewAdminBookingHandler(bookingService, deps.Logger)
-		publicBookingHandler := handler.NewPublicBookingHandler(businessService, bookingService, deps.Logger)
+		publicBookingHandler := handler.NewPublicBookingHandler(businessService, bookingService, customerService, deps.Logger)
 		ticketService := service.NewTicketService(repository.NewBookingRepository(deps.Pool))
 		ticketHandler := handler.NewTicketHandler(ticketService, deps.Logger)
 		directoryService := service.NewDirectoryService(businessRepository)
@@ -151,6 +151,7 @@ func New(deps Dependencies) http.Handler {
 			r.Use(middleware.CSRFOrigin(deps.Config.CORSAllowedOrigins))
 			r.Get("/business", adminHandler.GetBusiness)
 			r.Put("/business", adminHandler.UpdateBusiness)
+			r.Patch("/business/status", adminHandler.UpdateBusinessStatus)
 			r.Get("/services", adminHandler.ListServices)
 			r.Post("/services", adminHandler.CreateService)
 			r.Put("/services/{id}", adminHandler.UpdateService)

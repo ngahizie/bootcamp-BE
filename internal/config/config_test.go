@@ -123,13 +123,31 @@ func TestFromLookup_ProductionRules(t *testing.T) {
 		}
 	})
 
+	t.Run("allows http loopback origin in production", func(t *testing.T) {
+		for _, origins := range []string{
+			"https://app.example.id,http://localhost:5173",
+			"http://127.0.0.1:5173",
+			"http://[::1]:5173",
+			"http://localhost",
+		} {
+			env := baseEnv()
+			env["APP_ENV"] = "production"
+			env["CORS_ALLOWED_ORIGINS"] = origins
+			if _, err := FromLookup(testLookup(env)); err != nil {
+				t.Errorf("origins %q: unexpected error: %v", origins, err)
+			}
+		}
+	})
+
 	t.Run("rejects http origin in production", func(t *testing.T) {
 		env := baseEnv()
 		env["APP_ENV"] = "production"
-		env["CORS_ALLOWED_ORIGINS"] = "http://app.example.id"
-		_, err := FromLookup(testLookup(env))
-		if err == nil || !strings.Contains(err.Error(), "https") {
-			t.Fatalf("err = %v, want https error", err)
+		for _, origins := range []string{"http://app.example.id", "http://evil.example", "http://sub.localhost:5173", "http://192.168.1.10:5173"} {
+			env["CORS_ALLOWED_ORIGINS"] = origins
+			_, err := FromLookup(testLookup(env))
+			if err == nil || !strings.Contains(err.Error(), "https") {
+				t.Fatalf("origins %q: err = %v, want https error", origins, err)
+			}
 		}
 	})
 }

@@ -34,6 +34,7 @@ Kontrak resmi antara `bootcamp-BE` dan `bootcamp-FE`. Mengikuti `../Docs/api-con
 |---|---|---|
 | 400 | `VALIDATION_ERROR` | Payload/query/path tidak valid (nama, WA, format tanggal/jam, UUID, field tidak dikenal, body terlalu besar) |
 | 400 | `SERVICE_INACTIVE` | Layanan tidak ada/nonaktif untuk usaha tersebut |
+| 400 | `STORE_CLOSED` | Usaha sedang tutup (`status_toko=closed`, atau `closing_after_queue` selama tanggal booking sebelum `tutup_sampai_tanggal`) sehingga tidak menerima booking baru |
 | 400 | `OUTSIDE_OPERATIONAL_HOURS` | Tanggal libur, di luar jam buka/tutup, memotong istirahat, atau melanggar buffer waktu |
 | 400 | `INVALID_STATUS_TRANSITION` | Transisi status tidak diizinkan |
 | 401 | `UNAUTHORIZED` | Cookie/token hilang, tidak valid, atau kedaluwarsa |
@@ -84,7 +85,11 @@ Response `200`:
       "tanggal_libur_khusus": ["2026-12-25"],
       "jam_slot_terblokir": ["10:00-10:30"],
       "enable_staff_selection": false,
-      "timezone": "Asia/Jakarta"
+      "timezone": "Asia/Jakarta",
+      "foto_utama": "https://cdn.example.com/tempat/utama.jpg",
+      "galeri_foto": ["https://cdn.example.com/1.jpg", "https://cdn.example.com/2.jpg"],
+      "status_toko": "open",
+      "tutup_sampai_tanggal": null
     },
     "services": [
       {
@@ -101,6 +106,9 @@ Response `200`:
 - `tanggal_libur_khusus`: array string `YYYY-MM-DD` terurut.
 - `jam_slot_terblokir`: jeda tambahan terurut `string[]` berformat
   `"HH:MM-HH:MM"` (issue #34), selalu array (kosong bila tidak ada).
+- `foto_utama`: URL `https://` maks 500 karakter atau `null`; `galeri_foto`: array maks 6 URL `https://` (tidak pernah `null`, kosong → `[]`).
+- `status_toko`: `open` | `closing_after_queue` | `closed`; `tutup_sampai_tanggal`: `YYYY-MM-DD` atau `null` (toko efektif menerima booking lagi mulai tanggal tersebut). Galeri dibaca dari `business_photos` urut `sort_order` 1..6.
+- `status_toko` adalah status **tersimpan**; FE menghitung status efektif dengan `tutup_sampai_tanggal`: bila `status_toko` `closed`/`closing_after_queue` dan tanggal hari ini (zona waktu usaha) sudah `>= tutup_sampai_tanggal`, usaha efektif buka kembali walaupun `status_toko` belum diubah (backend tetap menolak booking untuk tanggal sebelum `tutup_sampai_tanggal`).
 - Hanya layanan `is_active=true` yang dikembalikan.
 - `no_wa` usaha adalah nomor publik usaha (bukan nomor pelanggan).
 
@@ -116,6 +124,7 @@ Response `200`:
   menit selesai 09:28, slot kosong berikutnya mulai 09:30. Slot yang
   beririsan jam istirahat utama atau `jam_slot_terblokir` tidak ditawarkan.
 - Tanggal lampau/libur: `is_holiday` atau `slots: []` (tanggal lampau → `slots: []`).
+- Toko tutup (`status_toko=closed` atau `closing_after_queue` dengan `tutup_sampai_tanggal`, untuk tanggal sebelum `tutup_sampai_tanggal`; tanpa tanggal: `closed` semua tanggal, `closing_after_queue` hanya hari ini): `is_holiday=false` dan `slots: []` (bukan hari libur, hanya tidak ada slot baru).
 - Response `200`:
 ```json
 {
@@ -152,6 +161,12 @@ Request:
 }
 ```
 Ketentuan:
+- Login pelanggan opsional (issue #49): bila request membawa cookie
+  `customer_session` valid, booking tersimpan dengan `customer_id` pelanggan
+  sesi dan langsung muncul di `GET /api/v1/public/customers/bookings`.
+  Cookie tidak ada/tidak valid (termasuk token admin) tetap booking tamu
+  dengan `customer_id = null`, bukan `401`. `customer_id` tidak pernah
+  diterima dari body request.
 - `jam_selesai` dihitung server; client tidak mengirim `jam_selesai`.
 - Field tak dikenal ditolak (`400 VALIDATION_ERROR`); body maks 1 MB.
 - `no_wa` dinormalisasi; `catatan` kosong/absen → `null`.
@@ -181,7 +196,7 @@ Response `201`:
 }
 ```
 - Response publik tidak pernah memuat nomor WA penuh.
-- Error: `400` (`VALIDATION_ERROR`/`SERVICE_INACTIVE`/`OUTSIDE_OPERATIONAL_HOURS`), `404`, `409` (`SLOT_ALREADY_BOOKED`), `429` (`RATE_LIMITED`).
+- Error: `400` (`VALIDATION_ERROR`/`SERVICE_INACTIVE`/`OUTSIDE_OPERATIONAL_HOURS`/`STORE_CLOSED`), `404`, `409` (`SLOT_ALREADY_BOOKED`), `429` (`RATE_LIMITED`).
 
 ### 2.5 Tiket & Status Antrean Publik
 `GET /api/v1/bookings/:kode_booking`
@@ -369,7 +384,7 @@ Request:
 ```
 - `no_wa` dan `catatan` opsional; `no_wa` kosong → NULL; jika diisi wajib valid & dinormalisasi.
 - Response `201`: objek booking admin lengkap (lihat 4.1) dengan `sumber: "walk_in"`, `no_wa` null/628xxx.
-- Error sama dengan booking online (layanan, waktu, bentrok, batas WA jika no_wa diisi).
+- Error sama dengan booking online (layanan, waktu, bentrok, batas WA jika no_wa diisi), termasuk `400 STORE_CLOSED` bila toko sedang tutup.
 
 ### 4.3 Ubah Status
 `PATCH /api/v1/admin/bookings/:id/status`
@@ -415,7 +430,11 @@ Response `200`: objek booking admin dengan status terbaru.
   "hari_libur_rutin": [1],
   "tanggal_libur_khusus": ["2026-12-25"],
   "jam_slot_terblokir": ["10:00-10:30"],
-  "enable_staff_selection": false
+  "enable_staff_selection": false,
+  "foto_utama": "https://cdn.example.com/tempat/utama.jpg",
+  "galeri_foto": ["https://cdn.example.com/1.jpg", "https://cdn.example.com/2.jpg"],
+  "status_toko": "open",
+  "tutup_sampai_tanggal": null
 }
 ```
 Aturan:
@@ -432,8 +451,42 @@ Aturan:
   operasional berubah juga ditolak bila field absen. Disimpan ternormalisasi
   di tabel `business_break_windows`, bukan JSONB.
 - `enable_staff_selection`: MVP hanya boleh `false`; `true` → `400 VALIDATION_ERROR` dengan pesan fitur belum tersedia (OD-01).
+- `foto_utama`: URL `https://` valid tanpa spasi, maks 500 karakter; `""` mengosongkan (`null`). `galeri_foto`: array maks 6 URL `https://` valid, disimpan ternormalisasi di tabel `business_photos` (urutan array = `sort_order` 1..n, dibaca kembali terurut); `[]` mengosongkan galeri. Field `foto_utama`/`galeri_foto`/`status_toko`/`tutup_sampai_tanggal` opsional: bila tidak dikirim, nilai lama dipertahankan.
+- `status_toko`: `open` | `closing_after_queue` | `closed`. `tutup_sampai_tanggal`: `YYYY-MM-DD` valid atau `""` untuk mengosongkan. Sesuai constraint `chk_business_status_tutup` (#42), `status_toko=open` selalu menormalkan `tutup_sampai_tanggal` menjadi `null` walau klien mengirim tanggal. Perubahan status lewat PUT tidak membatalkan booking; gunakan `PATCH /api/v1/admin/business/status` untuk penanganan antrean.
 - `slug` tidak diubah lewat endpoint ini.
-- Response `200` berisi data business admin lengkap (termasuk `slug`, holiday arrays, dll).
+- Response `200` berisi data business admin lengkap (termasuk `slug`, holiday arrays, `foto_utama`, `galeri_foto`, `status_toko`, `tutup_sampai_tanggal`, dll); `GET /api/v1/admin/business` mengembalikan bentuk yang sama.
+
+### 4.6 Status Buka/Tutup Toko
+`PATCH /api/v1/admin/business/status` — aksi tutup/buka toko dari dashboard pemilik (wajib cookie admin + CSRF origin; `business_id` dari JWT).
+
+Request:
+```json
+{ "action": "close_finish_queue", "date": "2026-12-28" }
+```
+- `action` wajib salah satu: `close_finish_queue`, `close_cancel_all`, `reopen_now`, `reopen_tomorrow`, `reopen_day_after_tomorrow`.
+- `date` opsional `YYYY-MM-DD` valid (hanya dipakai `close_cancel_all`; default hari ini menurut zona waktu usaha).
+
+| `action` | Efek |
+|---|---|
+| `close_finish_queue` | `status_toko = 'closing_after_queue'`, `tutup_sampai_tanggal = besok`; booking baru ditolak (`400 STORE_CLOSED`) sampai besok, antrean aktif tetap bisa diselesaikan, dan toko otomatis menerima booking lagi besok tanpa aksi admin |
+| `close_cancel_all` | `status_toko = 'closed'`, seluruh booking `menunggu`/`sedang_dilayani` pada `date` (atau hari ini) dibatalkan atomik dalam satu transaksi |
+| `reopen_now` | `status_toko = 'open'`, `tutup_sampai_tanggal = null`, libur khusus hari ini dihapus |
+| `reopen_tomorrow` | `status_toko = 'closed'`, `tutup_sampai_tanggal = besok` (toko efektif menerima booking lagi besok) |
+| `reopen_day_after_tomorrow` | `status_toko = 'closed'`, `tutup_sampai_tanggal = lusa` |
+
+Response `200`:
+```json
+{
+  "success": true,
+  "data": {
+    "business": { "slug": "pangkas-rapi-studio", "status_toko": "closed", "tutup_sampai_tanggal": null, "...": "field business lengkap" },
+    "cancelled_count": 2
+  }
+}
+```
+- `cancelled_count` = jumlah booking yang dibatalkan aksi ini (`0` untuk aksi selain `close_cancel_all`).
+- `action` tidak dikenal/kosong atau `date` invalid → `400 VALIDATION_ERROR` dengan detail field (`action`/`date`); field tidak dikenal (termasuk `business_id`) ditolak saat decode.
+- Response admin selalu `Cache-Control: no-store`.
 
 ## 5. Auth Pelanggan (Issue #33)
 
@@ -461,9 +514,13 @@ sebagai token admin, begitu pula sebaliknya. Token tidak pernah ada di body.
 - `POST /api/v1/public/customers/logout` — meng-expire cookie.
 - `GET /api/v1/public/customers/bookings?limit=&offset=` — riwayat reservasi
   pelanggan login (issue #28), terurut `waktu_mulai` terbaru. `limit`
-  default 20 maks 100, `offset` default 0. Response
-  `{bookings: [{id, kode_booking, nama_usaha, nama_layanan, status, tanggal,
-  jam_mulai, jam_selesai, waktu_mulai}], limit, offset}`. Hanya booking
+  default 20 maks 100, `offset` default 0. Response `data` berformat
+  `{bookings: [{id, kode_booking, business_slug, nama_usaha, nama_layanan,
+  status, tanggal, jam_mulai, jam_selesai, waktu_mulai, booking_mode,
+  jumlah_tamu, expires_at, cancel_reason}], limit, offset}`.
+  `booking_mode`, `jumlah_tamu`, `expires_at`, dan `cancel_reason` saat ini
+  selalu `null` karena kolomnya belum ada di skema `bookings` (issue #49);
+  field-nya tetap hadir agar kontrak stabil. Hanya booking
   dengan `customer_id` = pelanggan sesi; booking lama tanpa `customer_id`
   tidak ditampilkan dan tidak dicocokkan lewat nomor telepon (tanpa
   verifikasi itu risiko IDOR/PII). Tanpa sesi/token admin → `401`.

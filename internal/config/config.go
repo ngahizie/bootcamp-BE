@@ -318,7 +318,12 @@ func parseAllowedOrigins(raw string, requireHTTPS bool) ([]string, error) {
 		if parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || (parsed.Path != "" && parsed.Path != "/") {
 			return nil, fmt.Errorf("CORS_ALLOWED_ORIGINS must contain scheme://host[:port] only: %q", origin)
 		}
-		if requireHTTPS && parsed.Scheme != "https" {
+		// Pengecualian loopback: FE lokal (http://localhost:5173) boleh
+		// mengakses BE production untuk pengembangan tim. Browser tidak bisa
+		// memalsukan Origin situs publik menjadi loopback, jadi pengecualian
+		// ini tidak membuka CSRF dari web publik. http non-loopback tetap
+		// ditolak di production. Lihat docs/security.md §6.3.
+		if requireHTTPS && parsed.Scheme != "https" && !isLoopbackHost(parsed.Hostname()) {
 			return nil, fmt.Errorf("CORS_ALLOWED_ORIGINS must use https in production: %q", origin)
 		}
 		normalized := parsed.Scheme + "://" + parsed.Host
@@ -352,4 +357,15 @@ func parseTrustedProxies(raw string) ([]netip.Prefix, error) {
 		prefixes = append(prefixes, prefix)
 	}
 	return prefixes, nil
+}
+
+// isLoopbackHost melaporkan apakah hostname adalah loopback: localhost,
+// 127.0.0.0/8, atau ::1. Hostname lain (termasuk subdomain *.localhost)
+// tidak termasuk.
+func isLoopbackHost(hostname string) bool {
+	if strings.EqualFold(hostname, "localhost") {
+		return true
+	}
+	addr, err := netip.ParseAddr(hostname)
+	return err == nil && addr.IsLoopback()
 }

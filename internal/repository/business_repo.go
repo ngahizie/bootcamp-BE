@@ -24,14 +24,14 @@ func NewBusinessRepository(pool *pgxpool.Pool) *BusinessRepository {
 	return &BusinessRepository{pool: pool}
 }
 
-const businessSelect = `
-SELECT id::text, slug, nama_usaha, deskripsi, alamat, link_gmaps, no_wa,
+const businessColumns = `id::text, slug, nama_usaha, deskripsi, alamat, link_gmaps, no_wa,
        to_char(jam_buka, 'HH24:MI'), to_char(jam_tutup, 'HH24:MI'),
        to_char(jam_istirahat_mulai, 'HH24:MI'),
        to_char(jam_istirahat_selesai, 'HH24:MI'),
-       enable_staff_selection, timezone, created_at, updated_at
-FROM businesses
-`
+       enable_staff_selection, timezone, created_at, updated_at,
+       foto_utama, status_toko, tutup_sampai_tanggal::text`
+
+const businessSelect = `SELECT ` + businessColumns + ` FROM businesses `
 
 // GetBySlug mengambil usaha berdasarkan slug publik beserta hari liburnya.
 // Mengembalikan domain.ErrNotFound bila slug tidak terdaftar.
@@ -57,47 +57,165 @@ func (r *BusinessRepository) GetByID(ctx context.Context, businessID string) (do
 func (r *BusinessRepository) UpdateSettings(ctx context.Context, business domain.Business) (domain.Business, error) {
 	var updated domain.Business
 	err := database.WithinTx(ctx, r.pool, func(tx pgx.Tx) error {
-		row := tx.QueryRow(ctx, `
-			UPDATE businesses
-			SET nama_usaha = $2, deskripsi = $3, alamat = $4, link_gmaps = $5,
-			    no_wa = $6, jam_buka = $7::time, jam_tutup = $8::time,
-			    jam_istirahat_mulai = $9::time, jam_istirahat_selesai = $10::time,
-			    enable_staff_selection = $11, updated_at = NOW()
-			WHERE id = $1
-			RETURNING id::text, slug, nama_usaha, deskripsi, alamat, link_gmaps, no_wa,
-			          to_char(jam_buka, 'HH24:MI'), to_char(jam_tutup, 'HH24:MI'),
-			          to_char(jam_istirahat_mulai, 'HH24:MI'),
-			          to_char(jam_istirahat_selesai, 'HH24:MI'),
-			          enable_staff_selection, timezone, created_at, updated_at`,
-			business.ID, business.NamaUsaha, business.Deskripsi, business.Alamat,
-			business.LinkGmaps, business.NoWA, business.JamBuka, business.JamTutup,
-			business.JamIstirahatMulai, business.JamIstirahatSelesai,
-			business.EnableStaffSelection,
-		)
-		scanned, err := scanBusiness(row)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return domain.ErrNotFound
-		}
-		if err != nil {
-			return fmt.Errorf("update business: %w", err)
-		}
-		if err := replaceHolidays(ctx, tx, business); err != nil {
-			return err
-		}
-		if business.JamSlotTerblokir != nil {
-			if err := replaceBreakWindows(ctx, tx, business); err != nil {
-				return err
-			}
-		}
-		updated = scanned
-		updated.HariLiburRutin = business.HariLiburRutin
-		updated.TanggalLiburKhusus = business.TanggalLiburKhusus
-		return loadBreakWindows(ctx, tx, &updated)
+		var err error
+		updated, err = updateSettingsTx(ctx, tx, business)
+		return err
 	})
 	if err != nil {
 		return domain.Business{}, err
 	}
 	return updated, nil
+}
+
+// UpdateSettingsLocked menjalankan UpdateSettings di dalam satu transaksi
+// yang mengunci baris businesses (SELECT ... FOR UPDATE) dan memuat nilai
+// terbaru lebih dulu, lalu memanggil prepare(current) untuk menghasilkan data
+// final. Perubahan status toko dari PATCH /admin/business/status yang commit
+// di antara baca dan tulis tidak tertimpa nilai lama PUT. Error dari prepare
+// (mis. *domain.ValidationError) membatalkan transaksi tanpa perubahan; usaha
+// yang tidak ada menghasilkan domain.ErrNotFound.
+func (r *BusinessRepository) UpdateSettingsLocked(
+	ctx context.Context, businessID string,
+	prepare func(current domain.Business) (domain.Business, error),
+) (domain.Business, error) {
+	var updated domain.Business
+	err := database.WithinTx(ctx, r.pool, func(tx pgx.Tx) error {
+		current, err := scanBusiness(tx.QueryRow(ctx,
+			businessSelect+"WHERE id = $1 FOR UPDATE", businessID))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("lock business: %w", err)
+		}
+		if err := loadHolidays(ctx, tx, &current); err != nil {
+			return err
+		}
+		if err := loadPhotos(ctx, tx, &current); err != nil {
+			return err
+		}
+		if err := loadBreakWindows(ctx, tx, &current); err != nil {
+			return err
+		}
+		next, err := prepare(current)
+		if err != nil {
+			return err
+		}
+		updated, err = updateSettingsTx(ctx, tx, next)
+		return err
+	})
+	if err != nil {
+		return domain.Business{}, err
+	}
+	return updated, nil
+}
+
+func updateSettingsTx(ctx context.Context, tx pgx.Tx, business domain.Business) (domain.Business, error) {
+	row := tx.QueryRow(ctx, `
+		UPDATE businesses
+		SET nama_usaha = $2, deskripsi = $3, alamat = $4, link_gmaps = $5,
+		    no_wa = $6, jam_buka = $7::time, jam_tutup = $8::time,
+		    jam_istirahat_mulai = $9::time, jam_istirahat_selesai = $10::time,
+		    enable_staff_selection = $11, foto_utama = $12,
+		    status_toko = $13, tutup_sampai_tanggal = $14::date, updated_at = NOW()
+		WHERE id = $1
+		RETURNING `+businessColumns,
+		business.ID, business.NamaUsaha, business.Deskripsi, business.Alamat,
+		business.LinkGmaps, business.NoWA, business.JamBuka, business.JamTutup,
+		business.JamIstirahatMulai, business.JamIstirahatSelesai,
+		business.EnableStaffSelection, business.FotoUtama,
+		string(business.StatusToko), business.TutupSampaiTanggal,
+	)
+	scanned, err := scanBusiness(row)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.Business{}, domain.ErrNotFound
+	}
+	if err != nil {
+		return domain.Business{}, fmt.Errorf("update business: %w", err)
+	}
+	if err := replaceHolidays(ctx, tx, business); err != nil {
+		return domain.Business{}, err
+	}
+	if err := replacePhotos(ctx, tx, business); err != nil {
+		return domain.Business{}, err
+	}
+	// JamSlotTerblokir nil berarti jeda lama dipertahankan; non-nil
+	// (termasuk kosong) mengganti seluruh set (issue #34).
+	if business.JamSlotTerblokir != nil {
+		if err := replaceBreakWindows(ctx, tx, business); err != nil {
+			return domain.Business{}, err
+		}
+	}
+	scanned.HariLiburRutin = business.HariLiburRutin
+	scanned.TanggalLiburKhusus = business.TanggalLiburKhusus
+	scanned.GaleriFoto = business.GaleriFoto
+	if scanned.GaleriFoto == nil {
+		scanned.GaleriFoto = []string{}
+	}
+	if err := loadBreakWindows(ctx, tx, &scanned); err != nil {
+		return domain.Business{}, err
+	}
+	return scanned, nil
+}
+
+// UpdateBusinessStatus menerapkan perubahan status toko (issue #35) dalam
+// satu transaksi: update businesses.status_toko/tutup_sampai_tanggal, bila
+// diminta batalkan booking aktif (menunggu/sedang_dilayani) pada tanggal
+// tertentu dan hitung jumlahnya, lalu hapus libur khusus tanggal tertentu.
+// Usaha yang tidak ada menghasilkan domain.ErrNotFound tanpa perubahan.
+func (r *BusinessRepository) UpdateBusinessStatus(
+	ctx context.Context, change domain.BusinessStatusChange,
+) (domain.Business, int, error) {
+	var updated domain.Business
+	cancelled := 0
+	err := database.WithinTx(ctx, r.pool, func(tx pgx.Tx) error {
+		scanned, err := scanBusiness(tx.QueryRow(ctx, `
+			UPDATE businesses
+			SET status_toko = $2, tutup_sampai_tanggal = $3::date, updated_at = NOW()
+			WHERE id = $1
+			RETURNING `+businessColumns,
+			change.BusinessID, string(change.Status), change.TutupSampaiTanggal))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("update business status: %w", err)
+		}
+		if change.CancelBookingsDate != "" {
+			tag, err := tx.Exec(ctx, `
+				UPDATE bookings SET status = 'batal', updated_at = NOW()
+				WHERE business_id = $1 AND tanggal = $2::date
+				  AND status IN ('menunggu', 'sedang_dilayani')`,
+				change.BusinessID, change.CancelBookingsDate)
+			if err != nil {
+				return fmt.Errorf("cancel active bookings: %w", err)
+			}
+			cancelled = int(tag.RowsAffected())
+		}
+		if change.DeleteSpecialHolidayDate != "" {
+			if _, err := tx.Exec(ctx, `
+				DELETE FROM business_special_holidays
+				WHERE business_id = $1 AND holiday_date = $2::date`,
+				change.BusinessID, change.DeleteSpecialHolidayDate); err != nil {
+				return fmt.Errorf("delete special holiday: %w", err)
+			}
+		}
+		if err := loadHolidays(ctx, tx, &scanned); err != nil {
+			return err
+		}
+		if err := loadPhotos(ctx, tx, &scanned); err != nil {
+			return err
+		}
+		if err := loadBreakWindows(ctx, tx, &scanned); err != nil {
+			return err
+		}
+		updated = scanned
+		return nil
+	})
+	if err != nil {
+		return domain.Business{}, 0, err
+	}
+	return updated, cancelled, nil
 }
 
 func (r *BusinessRepository) getOne(ctx context.Context, query string, arg string) (domain.Business, error) {
@@ -111,6 +229,9 @@ func (r *BusinessRepository) getOne(ctx context.Context, query string, arg strin
 	if err := loadHolidays(ctx, r.pool, &business); err != nil {
 		return domain.Business{}, err
 	}
+	if err := loadPhotos(ctx, r.pool, &business); err != nil {
+		return domain.Business{}, err
+	}
 	if err := loadBreakWindows(ctx, r.pool, &business); err != nil {
 		return domain.Business{}, err
 	}
@@ -119,6 +240,7 @@ func (r *BusinessRepository) getOne(ctx context.Context, query string, arg strin
 
 func scanBusiness(row pgx.Row) (domain.Business, error) {
 	var business domain.Business
+	var status string
 	err := row.Scan(
 		&business.ID, &business.Slug, &business.NamaUsaha, &business.Deskripsi,
 		&business.Alamat, &business.LinkGmaps, &business.NoWA,
@@ -126,6 +248,7 @@ func scanBusiness(row pgx.Row) (domain.Business, error) {
 		&business.JamIstirahatMulai, &business.JamIstirahatSelesai,
 		&business.EnableStaffSelection, &business.Timezone,
 		&business.CreatedAt, &business.UpdatedAt,
+		&business.FotoUtama, &status, &business.TutupSampaiTanggal,
 	)
 	if err != nil {
 		return domain.Business{}, err
@@ -133,7 +256,55 @@ func scanBusiness(row pgx.Row) (domain.Business, error) {
 	business.HariLiburRutin = []int{}
 	business.TanggalLiburKhusus = []string{}
 	business.JamSlotTerblokir = []string{}
+	business.GaleriFoto = []string{}
+	business.StatusToko = domain.StatusToko(status)
+	if business.StatusToko == "" {
+		business.StatusToko = domain.StatusTokoOpen
+	}
 	return business, nil
+}
+
+// loadPhotos mengisi galeri foto usaha dari tabel ternormalisasi
+// business_photos, urut sort_order (1..6) sehingga urutan galeri_foto API
+// stabil. Hasil tidak pernah nil.
+func loadPhotos(ctx context.Context, querier database.Querier, business *domain.Business) error {
+	rows, err := querier.Query(ctx, `
+		SELECT url FROM business_photos
+		WHERE business_id = $1 ORDER BY sort_order ASC, id ASC`, business.ID)
+	if err != nil {
+		return fmt.Errorf("query business photos: %w", err)
+	}
+	defer rows.Close()
+	photos := []string{}
+	for rows.Next() {
+		var url string
+		if err := rows.Scan(&url); err != nil {
+			return fmt.Errorf("scan business photo: %w", err)
+		}
+		photos = append(photos, url)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate business photos: %w", err)
+	}
+	business.GaleriFoto = photos
+	return nil
+}
+
+// replacePhotos mengganti seluruh galeri foto usaha dengan urutan
+// sort_order 1..n (maks 6 sudah divalidasi service dan CHECK DB).
+func replacePhotos(ctx context.Context, tx pgx.Tx, business domain.Business) error {
+	if _, err := tx.Exec(ctx,
+		`DELETE FROM business_photos WHERE business_id = $1`, business.ID); err != nil {
+		return fmt.Errorf("delete business photos: %w", err)
+	}
+	for index, url := range business.GaleriFoto {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO business_photos (business_id, url, sort_order) VALUES ($1, $2, $3)`,
+			business.ID, url, index+1); err != nil {
+			return fmt.Errorf("insert business photo: %w", err)
+		}
+	}
+	return nil
 }
 
 // loadHolidays mengisi hari libur rutin (urut weekday) dan tanggal libur

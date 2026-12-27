@@ -123,7 +123,7 @@ func TestBusinessService_ExtraBreaksValidation(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			store := &fakeBusinessStore{}
-			svc := NewBusinessService(store, &fakeActiveServiceLister{})
+			svc := NewBusinessService(store, &fakeActiveServiceLister{}, nil)
 			input := validBusinessInput()
 			input.JamSlotTerblokir = &tc.breaks
 			_, err := svc.UpdateAdminBusiness(context.Background(), testBusinessID, input)
@@ -145,7 +145,7 @@ func TestBusinessService_ExtraBreaksSortedAndPreserved(t *testing.T) {
 	store := &fakeBusinessStore{business: domain.Business{
 		ID: testBusinessID, JamSlotTerblokir: []string{"15:00-15:30"},
 	}}
-	svc := NewBusinessService(store, &fakeActiveServiceLister{})
+	svc := NewBusinessService(store, &fakeActiveServiceLister{}, nil)
 
 	// Absen: jeda lama dipertahankan (nil diteruskan ke store).
 	input := validBusinessInput()
@@ -190,7 +190,7 @@ func TestBusinessService_PreservedBreaksMustStayValid(t *testing.T) {
 	store := &fakeBusinessStore{business: domain.Business{
 		ID: testBusinessID, JamSlotTerblokir: []string{"09:00-09:30"},
 	}}
-	svc := NewBusinessService(store, &fakeActiveServiceLister{})
+	svc := NewBusinessService(store, &fakeActiveServiceLister{}, nil)
 	input := validBusinessInput()
 	input.JamBuka = strPtr("10:00")
 	_, err := svc.UpdateAdminBusiness(context.Background(), testBusinessID, input)
@@ -200,5 +200,48 @@ func TestBusinessService_PreservedBreaksMustStayValid(t *testing.T) {
 	}
 	if _, ok := validationErr.Details["jam_slot_terblokir"]; !ok {
 		t.Errorf("details %v tidak memuat jam_slot_terblokir", validationErr.Details)
+	}
+}
+
+// Gabungan #34 x #35: field opsional jeda dan foto/status pada PUT yang sama
+// tidak saling menimpa — yang absen dipertahankan dari nilai terkunci,
+// yang dikirim mengganti.
+func TestBusinessService_ExtraBreaksWithMediaAndStatus(t *testing.T) {
+	store := &fakeBusinessStore{business: domain.Business{
+		ID:               testBusinessID,
+		JamSlotTerblokir: []string{"15:00-15:30"},
+		GaleriFoto:       []string{"https://cdn.example.com/1.jpg"},
+		StatusToko:       domain.StatusTokoClosed,
+	}}
+	svc := NewBusinessService(store, &fakeActiveServiceLister{}, nil)
+
+	// Semua opsional absen: status/galeri lama dipertahankan, jeda nil.
+	if _, err := svc.UpdateAdminBusiness(context.Background(), testBusinessID, validBusinessInput()); err != nil {
+		t.Fatalf("update opsional absen: %v", err)
+	}
+	if store.updated.StatusToko != domain.StatusTokoClosed {
+		t.Errorf("status = %q, want closed dipertahankan", store.updated.StatusToko)
+	}
+	if len(store.updated.GaleriFoto) != 1 {
+		t.Errorf("galeri = %v, want dipertahankan", store.updated.GaleriFoto)
+	}
+	if store.updated.JamSlotTerblokir != nil {
+		t.Errorf("jeda absen harus nil, got %v", store.updated.JamSlotTerblokir)
+	}
+
+	// Jeda + status dikirim bersamaan: keduanya diterapkan.
+	input := validBusinessInput()
+	breaks := []string{"10:00-10:30"}
+	input.JamSlotTerblokir = &breaks
+	input.StatusToko = strPtr("open")
+	updated, err := svc.UpdateAdminBusiness(context.Background(), testBusinessID, input)
+	if err != nil {
+		t.Fatalf("update jeda+status: %v", err)
+	}
+	if len(updated.JamSlotTerblokir) != 1 || updated.JamSlotTerblokir[0] != "10:00-10:30" {
+		t.Errorf("jeda = %v, want [10:00-10:30]", updated.JamSlotTerblokir)
+	}
+	if updated.StatusToko != domain.StatusTokoOpen || updated.TutupSampaiTanggal != nil {
+		t.Errorf("status = %q tutup = %v, want open/nil", updated.StatusToko, updated.TutupSampaiTanggal)
 	}
 }

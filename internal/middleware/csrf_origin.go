@@ -11,10 +11,7 @@ import (
 // CSRFOrigin memvalidasi Origin (fallback Referer) request mutasi terhadap allowlist CORS.
 // Method aman (GET/HEAD/OPTIONS) lolos; mutasi tanpa origin cocok ditolak 403.
 func CSRFOrigin(allowedOrigins []string) func(http.Handler) http.Handler {
-	allowed := make(map[string]bool, len(allowedOrigins))
-	for _, origin := range allowedOrigins {
-		allowed[strings.TrimSuffix(origin, "/")] = true
-	}
+	allowed := allowedOriginSet(allowedOrigins)
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.Method {
@@ -26,7 +23,7 @@ func CSRFOrigin(allowedOrigins []string) func(http.Handler) http.Handler {
 			if origin == "" {
 				origin = originFromReferer(r.Header.Get("Referer"))
 			}
-			if origin == "" || !allowed[origin] {
+			if origin == "" || !originAllowed(allowed, origin) {
 				handler.WriteError(w, http.StatusForbidden, "FORBIDDEN", "Origin request tidak diizinkan", nil)
 				return
 			}

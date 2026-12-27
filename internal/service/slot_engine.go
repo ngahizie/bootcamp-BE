@@ -77,6 +77,11 @@ func ComputeSlots(input SlotEngineInput) (SlotEngineResult, error) {
 		result.HolidayReason = reason
 		return result, nil
 	}
+	// Toko tutup (closed / closing_after_queue hari ini) tidak menawarkan
+	// slot baru (issue #35); ini bukan hari libur, hanya tanpa slot.
+	if input.Business.RejectsNewBooking(input.Date, input.Now.In(window.location).Format("2006-01-02")) {
+		return result, nil
+	}
 	if window.isPast(input.Now) {
 		return result, nil
 	}

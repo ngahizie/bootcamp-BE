@@ -124,6 +124,7 @@ Referensi standar terbaru yang dirujuk (dicek 23 Desember 2026):
 - `Access-Control-Allow-Credentials: true` hanya untuk origin whitelist.
 - Allow methods: `GET, POST, PUT, PATCH, DELETE, OPTIONS` (sesuai kebutuhan); allow headers eksplisit (`Content-Type`); preflight cache wajar.
 - Tolak preflight origin asing tanpa membocorkan konfigurasi.
+- **Pengecualian loopback (pengembangan tim):** origin `http://localhost`, `http://127.0.0.0/8`, dan `http://[::1]` (port berapa pun) boleh masuk `CORS_ALLOWED_ORIGINS` production dan lolos CORS/CSRF, **hanya bila** allowlist secara eksplisit memuat minimal satu origin loopback (opt-in per deployment). Alasan: FE lokal tim perlu mengakses BE hosting; browser tidak bisa memalsukan header `Origin` situs publik menjadi loopback, jadi pengecualian ini tidak menambah risiko CSRF dari web publik. Batasnya: `http` non-loopback (termasuk `*.localhost` dan IP LAN) tetap ditolak validasi config production; tanpa opt-in loopback di allowlist, origin localhost tetap 403; proses lokal jahat di mesin pengembang berada di luar model ancaman ini (mesin itu sudah memegang sesi browsernya). Cookie `SameSite=None; Secure` tetap wajib agar cookie terkirim dari origin localhost ke API https.
 
 ### 6.4 HTTP Server Hardening
 - `http.Server` wajib set `ReadHeaderTimeout`, `ReadTimeout`, `WriteTimeout`, `IdleTimeout` (nilai wajar, mis. 5s/15s/15s/60s); `MaxHeaderBytes` wajar.
