@@ -43,6 +43,8 @@ type Business struct {
 	HariLiburRutin       []int
 	TanggalLiburKhusus   []string
 	EnableStaffSelection bool
+	Category             *string
+	BookingMode          BookingMode
 	Timezone             string
 	FotoUtama            *string
 	GaleriFoto           []string

@@ -24,6 +24,10 @@ type BookingWindowInput struct {
 	// memilih slot kandidat, bukan jam bebas.
 	GranularityMinutes int
 	BufferMinutes      int
+	// BookingMode table_capacity (resto/kafe, issue #43) tidak memakai
+	// durasi kaku jam_selesai untuk menolak tamu: cukup jam_mulai di dalam
+	// jam operasional dan di luar jam istirahat.
+	BookingMode domain.BookingMode
 }
 
 // ValidateBookingWindow memeriksa tanggal/jam booking terhadap aturan yang
@@ -51,6 +55,11 @@ func ValidateBookingWindow(input BookingWindowInput) error {
 	}
 
 	end := input.StartMinutes + input.ServiceDurationMinutes
+	if input.BookingMode == domain.BookingModeTableCapacity {
+		// Meja dilepas saat selesai/batal/auto-cancel, bukan saat
+		// jam_selesai tercapai; yang diperiksa hanya jam kedatangan.
+		end = input.StartMinutes + 1
+	}
 	switch {
 	case window.holidayReason(input.Business) != nil:
 		return domain.ErrOutsideOperationalHours

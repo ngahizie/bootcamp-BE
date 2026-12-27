@@ -28,17 +28,22 @@ func NewSlotHandler(slots PublicSlotService, logger *slog.Logger) *SlotHandler {
 }
 
 type slotResponse struct {
-	JamMulai   string `json:"jam_mulai"`
-	JamSelesai string `json:"jam_selesai"`
+	JamMulai        string `json:"jam_mulai"`
+	JamSelesai      string `json:"jam_selesai"`
+	AvailableTables *int   `json:"available_tables"`
 }
 
 type slotListResponse struct {
-	Date          string         `json:"date"`
-	IsHoliday     bool           `json:"is_holiday"`
-	HolidayReason *string        `json:"holiday_reason"`
-	ServiceID     string         `json:"service_id"`
-	DurasiMenit   int            `json:"durasi_menit"`
-	Slots         []slotResponse `json:"slots"`
+	Date            string         `json:"date"`
+	IsHoliday       bool           `json:"is_holiday"`
+	HolidayReason   *string        `json:"holiday_reason"`
+	ServiceID       string         `json:"service_id"`
+	DurasiMenit     int            `json:"durasi_menit"`
+	Slots           []slotResponse `json:"slots"`
+	BookingMode     string         `json:"booking_mode"`
+	TotalTables     int            `json:"total_tables"`
+	MaxGuests       *int           `json:"max_guests"`
+	AvailableTables *int           `json:"available_tables"`
 }
 
 // ListSlots melayani GET /api/v1/businesses/{slug}/slots?service_id=&date=
@@ -62,15 +67,22 @@ func (h *SlotHandler) ListSlots(w http.ResponseWriter, r *http.Request) {
 	}
 	slots := make([]slotResponse, 0, len(result.Slots))
 	for _, slot := range result.Slots {
-		slots = append(slots, slotResponse{JamMulai: slot.JamMulai, JamSelesai: slot.JamSelesai})
+		slots = append(slots, slotResponse{
+			JamMulai: slot.JamMulai, JamSelesai: slot.JamSelesai,
+			AvailableTables: slot.AvailableTables,
+		})
 	}
 	WriteSuccess(w, http.StatusOK, slotListResponse{
-		Date:          result.Date,
-		IsHoliday:     result.IsHoliday,
-		HolidayReason: result.HolidayReason,
-		ServiceID:     result.ServiceID,
-		DurasiMenit:   result.DurationMinutes,
-		Slots:         slots,
+		Date:            result.Date,
+		IsHoliday:       result.IsHoliday,
+		HolidayReason:   result.HolidayReason,
+		ServiceID:       result.ServiceID,
+		DurasiMenit:     result.DurationMinutes,
+		Slots:           slots,
+		BookingMode:     bookingModeOrDefault(result.BookingMode),
+		TotalTables:     result.TotalTables,
+		MaxGuests:       result.MaxGuests,
+		AvailableTables: result.AvailableTables,
 	}, nil)
 }
 

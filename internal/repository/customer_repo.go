@@ -138,14 +138,17 @@ func (r *CustomerRepository) UpdateProfile(ctx context.Context, c domain.Custome
 func (r *CustomerRepository) ListBookingsByCustomerID(
 	ctx context.Context, customerID string, limit, offset int,
 ) ([]domain.CustomerBooking, error) {
-	// booking_mode/jumlah_tamu/expires_at/cancel_reason belum ada sebagai
-	// kolom bookings (issue #49): NULL eksplisit menjaga kontrak API stabil
-	// (field hadir bernilai null) sampai migrasi kolomnya tiba.
+	// Lazy auto-cancel agar riwayat pelanggan langsung menampilkan batal
+	// untuk booking menunggu yang kedaluwarsa (issue #43); sweep terbatas
+	// usaha yang punya booking pelanggan ini.
+	if err := expireOverdueForCustomer(ctx, r.pool, customerID); err != nil {
+		return nil, err
+	}
 	rows, err := r.pool.Query(ctx, `
 		SELECT b.id::text, b.kode_booking, biz.slug, biz.nama_usaha, s.nama_layanan,
 		       b.status, b.tanggal::text,
 		       to_char(b.jam_mulai, 'HH24:MI'), to_char(b.jam_selesai, 'HH24:MI'),
-		       NULL::text, NULL::int, NULL::timestamptz, NULL::text,
+		       b.booking_mode, b.jumlah_tamu, b.expires_at, b.cancel_reason,
 		       b.created_at
 		FROM bookings b
 		JOIN businesses biz ON biz.id = b.business_id
@@ -160,14 +163,20 @@ func (r *CustomerRepository) ListBookingsByCustomerID(
 	bookings := []domain.CustomerBooking{}
 	for rows.Next() {
 		var b domain.CustomerBooking
-		var status string
+		var status, bookingMode string
+		var cancelReason *string
 		if err := rows.Scan(&b.ID, &b.KodeBooking, &b.BusinessSlug, &b.NamaUsaha, &b.NamaLayanan,
 			&status, &b.Tanggal, &b.JamMulai, &b.JamSelesai,
-			&b.BookingMode, &b.JumlahTamu, &b.ExpiresAt, &b.CancelReason,
+			&bookingMode, &b.JumlahTamu, &b.ExpiresAt, &cancelReason,
 			&b.CreatedAt); err != nil {
 			return nil, fmt.Errorf("scan customer booking: %w", err)
 		}
 		b.Status = domain.BookingStatus(status)
+		b.BookingMode = domain.BookingMode(bookingMode)
+		if cancelReason != nil {
+			reason := domain.CancelReason(*cancelReason)
+			b.CancelReason = &reason
+		}
 		bookings = append(bookings, b)
 	}
 	if err := rows.Err(); err != nil {
