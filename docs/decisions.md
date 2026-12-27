@@ -51,6 +51,15 @@ Catat keputusan teknis yang mengikat di sini. Jangan diam-diam menyimpang dari k
 - **Keputusan:** backend di-hosting di Vercel memakai preset Go region Singapore (`sin1`, `vercel.json`), database PostgreSQL di Supabase region Singapore (`ap-southeast-1`). Runtime memakai transaction pooler (6543, `DB_MAX_CONNS=1`, pgx `QueryExecModeExec`); migrasi lewat session pooler/koneksi langsung (5432). RLS aktif di semua tabel publik dan role `anon`/`authenticated` tidak diberi grant. Jika Vercel tidak bisa dipakai, fallback ke Railway (Dockerfile + `railway.json`, healthcheck `/healthz`) dengan database Supabase yang sama.
 - **Alasan:** free tier cukup untuk demo/UAT/MVP dan region Singapore dekat pengguna; Railway disiapkan sebagai jalan keluar karena runtime Go Vercel masih Beta/serverless (rate limit per instance, tanpa proses persisten). Aplikasi membaca `PORT` platform agar bisa jalan di keduanya tanpa perubahan kode.
 
+### ADR-009 — Rate Limit In-Memory per Instance, Login per IP+Identifier, Trusted Proxy Vercel
+- **Status:** Accepted (issue #13 + #48).
+- **Keputusan:**
+  1. Rate limiter memakai token bucket in-memory `golang.org/x/time/rate` per endpoint (burst = batas §6.1 `security.md`, refill per menit), map berkunci mutex dibatasi 10.000 entry/endpoint dengan cleanup entry idle dan bucket overflow.
+  2. Login admin/pelanggan/Google dibatasi per **IP+identifier** untuk kegagalan saja (default 5/menit): sukses tidak mengonsumsi kuota dan me-reset kegagalan identifier itu; batas agregat kegagalan per IP 6× (default 30/menit) memotong password spraying. Register tetap per IP.
+  3. `TRUSTED_PROXIES` berisi CIDR reverse proxy milik sendiri, atau token opt-in `vercel` khusus deployment Vercel (platform menimpa header forwarded; CIDR edge-nya tidak stabil). CIDR `/0` ditolak. Di luar Vercel token itu tidak boleh diset.
+- **Alasan:** IP bersama (NAT/UAT satu jaringan) membuat batas login per IP murni cepat `429` untuk pengguna sah (#48), sementara batas per identifier saja membuka password spraying; kombinasi keduanya menyeimbangkan anti-brute-force dan UAT. Redis/shared store belum sepadan untuk MVP satu instance/demo.
+- **Konsekuensi/batas:** kuota hanya per instance proses — restart mengosongkan kuota, instance paralel (termasuk instance serverless Vercel) masing-masing punya kuota sendiri sehingga batas efektif bisa berlipat. **Follow-up:** bila deployment menjadi multi-instance persisten atau ada serangan terdistribusi, pindahkan limiter ke Redis/shared store (kunci dan semantik token bucket yang sama), dan pertimbangkan CAPTCHA/lockout per akun. Sampai saat itu jangan mengklaim batas ini sebagai batas global.
+
 ## Open Decisions (Butuh Konfirmasi Pemilik Proyek)
 
 | ID | Topik | Usulan default | Status | Dampak bila salah |

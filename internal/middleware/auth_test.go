@@ -93,14 +93,16 @@ func TestCSRFOrigin_MutationsRequireWhitelistedOrigin(t *testing.T) {
 }
 
 func TestLoginRateLimit_BlocksAfterLimit(t *testing.T) {
-	handler := LoginRateLimit(2, nil)(
-		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+	// Hanya kegagalan (401) yang mengonsumsi kuota login (issue #48);
+	// detail per identifier/agregat diuji di ratelimit_test.go.
+	handler := LoginRateLimit(2, ProxyTrust{})(
+		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusUnauthorized) }))
 	for i := 1; i <= 3; i++ {
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", nil)
 		req.RemoteAddr = "203.0.113.10:12345"
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
-		want := http.StatusOK
+		want := http.StatusUnauthorized
 		if i == 3 {
 			want = http.StatusTooManyRequests
 		}
