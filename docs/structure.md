@@ -267,11 +267,12 @@ Semua env dibaca & divalidasi di `internal/config` saat startup; aplikasi gagal 
 - Aplikasi **tidak** menjalankan migrasi otomatis saat start; gunakan `make migrate-up` / CLI `migrate` dengan `DATABASE_URL`.
 - Seeder `cmd/seed` idempotent (`ON CONFLICT DO NOTHING` / upsert deterministik), menolak berjalan jika `APP_ENV=production`.
 - Seed booking dibuat relatif terhadap tanggal hari ini WIB, bebas bentrok, dan mencakup variasi status; tanggal libur seed (Senin) tidak boleh membuat data bentrok.
+- Skrip UAT backend `scripts/uat.sh` (target `make uat`) menjalankan alur end-to-end terhadap server lokal ber-DB dummy: healthz, profil publik, slot, booking online, tiket (WA masked), login admin + cookie, antrean, PATCH status, cancel → slot kembali, walk-in tanpa WA, libur khusus, toggle layanan, dan 401 tanpa cookie. Hasil UAT dicatat di `docs/uat-report.md`.
 - Detail data seed ada di `database.md` §8.
 
 ## 10. Makefile Target
 
-File `Makefile` sudah tersedia (issue #3). Target `test` dan `migrate-*` memuat `.env` lokal bila ada, lalu memakai `TEST_DATABASE_URL`/`DATABASE_URL`. Target `seed` baru berfungsi setelah `cmd/seed` dibuat di issue #14, dan `vuln` butuh `govulncheck` terpasang. Lihat isi `Makefile` untuk perintah persisnya.
+File `Makefile` sudah tersedia (issue #3). Target `test` dan `migrate-*` memuat `.env` lokal bila ada, lalu memakai `TEST_DATABASE_URL`/`DATABASE_URL`. Target `seed` menjalankan seeder demo (`cmd/seed`), target `uat` menjalankan `scripts/uat.sh` terhadap server lokal, dan `vuln` butuh `govulncheck` terpasang. Lihat isi `Makefile` untuk perintah persisnya.
 
 ## 11. Konvensi Penamaan File & Kode
 
