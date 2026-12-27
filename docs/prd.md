@@ -119,7 +119,7 @@ Urutan validasi di backend (dalam satu transaksi DB):
 - Token disimpan di cookie `admin_session` dengan `HttpOnly`, `SameSite=Lax` (dev) / konfigurasi produksi, `Secure` saat produksi/HTTPS, `Path=/`, masa berlaku sesuai `JWT_EXPIRES_HOURS` (default 24 jam). `access_token` tidak dikembalikan di body response (lihat `decisions.md` ADR-003).
 - Request mutasi (`POST`/`PUT`/`PATCH`/`DELETE`) dengan cookie auth wajib lolos pemeriksaan `Origin` terhadap `CORS_ALLOWED_ORIGINS` untuk mitigasi CSRF.
 - Logout menghapus cookie (`MaxAge=-1`). Tidak ada refresh token/revocation list di MVP (open decision OD-04).
-- Rate limit login: 5 percobaan/menit/IP → `429 RATE_LIMITED` + header `Retry-After`.
+- Rate limit login: 5 percobaan gagal/menit per IP+identifier, login sukses me-reset counter (issue #48) → `429 RATE_LIMITED` + header `Retry-After`.
 - Seed admin demo hanya untuk non-produksi; produksi wajib provisioning akun dengan password kuat di luar seed demo.
 
 ## 5. Endpoint Scope (Ringkas)

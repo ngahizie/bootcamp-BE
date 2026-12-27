@@ -125,12 +125,14 @@ func New(deps Dependencies) http.Handler {
 		// Endpoint admin: Auth wajib untuk semua method, CSRFOrigin menolak
 		// mutasi dengan Origin asing (method aman lolos di middleware).
 		// Auth pelanggan publik (issue #33): cookie customer_session
-		// terpisah dari admin; mutasi ber-cookie dilindungi CSRFOrigin,
-		// endpoint kredensial di-rate-limit per IP seperti login admin.
+		// terpisah dari admin; mutasi ber-cookie dilindungi CSRFOrigin.
+		// Register/google di-rate-limit per IP; login memakai
+		// LoginRateLimit per IP+identifier agar IP bersama (UAT/demo)
+		// tidak saling menghabiskan kuota (issue #48).
 		r.Route("/api/v1/public/customers", func(r chi.Router) {
 			r.With(middleware.RateLimit(deps.Config.RateLimitLoginPerMin, deps.Config.TrustedProxies)).
 				Post("/register", customerHandler.Register)
-			r.With(middleware.RateLimit(deps.Config.RateLimitLoginPerMin, deps.Config.TrustedProxies)).
+			r.With(middleware.LoginRateLimit(deps.Config.RateLimitLoginPerMin, deps.Config.TrustedProxies)).
 				Post("/login", customerHandler.Login)
 			r.With(middleware.RateLimit(deps.Config.RateLimitLoginPerMin, deps.Config.TrustedProxies)).
 				Post("/google", customerHandler.GoogleLogin)

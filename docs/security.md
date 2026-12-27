@@ -19,7 +19,7 @@ Referensi standar terbaru yang dirujuk (dicek 23 Desember 2026):
 | T2 | Race condition / double-booking | Jadwal bentrok | Satu transaksi DB: advisory xact lock per `(business_id, tanggal)` + cek overlap + exclusion constraint GiST (`23P01` → 409) | Tes konkurensi 10 goroutine (issue #9) |
 | T3 | Kebocoran PII WA di endpoint publik/log | Spam/scraping nomor pelanggan | Masking di backend (`no_wa_masked`), kode booking acak non-sekuensial, rate limit tiket, redaksi log | Unit test masking + integration test response + log audit |
 | T4 | IDOR / cross-tenant access | Admin A baca/ubah data usaha B | `business_id` hanya dari JWT context; semua query admin ber-`WHERE business_id = $ctx`; resource tenant lain → 404; tes negatif lintas tenant | Integration test IDOR untuk semua endpoint admin |
-| T5 | Brute-force / credential stuffing login admin | Pengambilalihan dashboard | Argon2id, pesan error generik, rate limit login 5/menit/IP, cookie HttpOnly/Secure/SameSite, secret JWT ≥32 byte, fail-fast config | Test login gagal/limit; security test |
+| T5 | Brute-force / credential stuffing login admin | Pengambilalihan dashboard | Argon2id, pesan error generik, rate limit login 5 gagal/menit per IP+identifier, cookie HttpOnly/Secure/SameSite, secret JWT ≥32 byte, fail-fast config | Test login gagal/limit; security test |
 | T6 | Injection (SQLi, XSS via tersimpan, URL berbahaya) | Bocor/rusak data | Parameterized query pgx 100%, validasi & pembatasan input, `link_gmaps` HTTPS + allowlist host, JSON ketat; FE wajib render teks aman | Review query + test input jahat + SAST; pentest |
 | T7 | Kebocoran secret / error internal | Akses tidak sah / info disclosure | Secret dari env (fail-fast), `.env` tidak commit, error 500 generik + request_id, log tanpa secret/PII | Config test, log review, gitleaks/secret scan |
 | T8 | Abuse resource / DoS aplikasi | Layanan mati | Batas body 1 MB, HTTP server timeouts, rate limit, context timeout DB, batas panjang string, recovery panic | Test body besar/timeout/panic; pentest |
@@ -50,7 +50,7 @@ Referensi standar terbaru yang dirujuk (dicek 23 Desember 2026):
 4. **Cookie sesi:** nama `admin_session`; `HttpOnly`; `Secure` di production/HTTPS; `SameSite=Lax` default (ubah ke `None` hanya jika FE/BE beda site dan `Secure=true`); `Path=/`; `MaxAge` = `JWT_EXPIRES_HOURS`. Jangan taruh token di localStorage/sessionStorage (keputusan ADR-003).
 5. **CSRF:** untuk semua request mutasi dengan cookie auth, middleware `CSRFOrigin` wajib membandingkan `Origin` (fallback `Referer`) dengan `CORS_ALLOWED_ORIGINS`; tolak `403 FORBIDDEN` jika tidak cocok/tidak ada. `SameSite` adalah defense-in-depth, bukan pengganti.
 6. **Logout:** expire cookie (`MaxAge=-1`, `Expires` lampau). Karena JWT stateless, token tetap valid sampai exp jika dicuri; revocation list/refresh token adalah OD-04 (belum MVP).
-7. **Rate limit login:** 5 percobaan/menit/IP → `429 RATE_LIMITED` + `Retry-After`.
+7. **Rate limit login:** 5 percobaan gagal/menit per IP+identifier (login sukses me-reset counter; issue #48) → `429 RATE_LIMITED` + `Retry-After`.
 8. **Akun demo:** hanya di seeder non-production; `cmd/seed` wajib menolak `APP_ENV=production`.
 
 ## 4. Otorisasi & Isolasi Multi-Tenant
@@ -102,11 +102,14 @@ Referensi standar terbaru yang dirujuk (dicek 23 Desember 2026):
 | Endpoint | Batas | Response |
 |---|---|---|
 | `POST /api/v1/bookings` | 10 req/menit/IP | 429 `RATE_LIMITED` + `Retry-After` |
-| `POST /api/v1/auth/login` | 5 req/menit/IP | 429 + `Retry-After` |
+| `POST /api/v1/auth/login` | 5 percobaan gagal/menit per IP+email | 429 + `Retry-After` |
+| `POST /api/v1/public/customers/login` | 5 percobaan gagal/menit per IP+identifier | 429 + `Retry-After` |
+| `POST /api/v1/public/customers/register` & `/google` | 5 req/menit/IP | 429 + `Retry-After` |
 | `GET /api/v1/businesses/:slug/slots` | 60 req/menit/IP | 429 + `Retry-After` |
 | `GET /api/v1/bookings/:kode` | 30 req/menit/IP | 429 + `Retry-After` |
 | Batas domain | maks 3 booking aktif per `(business_id, tanggal, no_wa)` | 429 `RATE_LIMITED` |
-- Implementasi MVP: in-memory per-IP (`golang.org/x/time/rate` + map dengan cleanup berkala + mutex) — batas: hanya per instance; dokumentasikan jika multi-instance butuh Redis/shared store.
+- **Login (issue #48):** kunci limiter adalah IP+identifier ternormalisasi (email lowercase, telepon `628xxx`, di-hash sebelum jadi kunci map), bukan IP saja, agar pengguna berbeda di IP bersama (NAT sekolah/kantor, UAT/demo) tidak saling menghabiskan kuota. Hanya percobaan gagal yang dihitung: login sukses me-reset counter kunci itu. Request login tanpa identifier terbaca memakai kunci fallback per IP. Residual yang diterima untuk MVP: brute-force ke satu akun dari banyak IP dan credential stuffing ke banyak akun dari satu IP tidak tertangkap kunci ini; pengetatan berikutnya adalah plafon per-IP yang jauh lebih tinggi dan/atau shared store, di luar scope issue #48.
+- Implementasi MVP: fixed-window in-memory (map dengan cleanup oportunistik + mutex, maks 10.000 bucket lalu bucket overflow bersama). **Batas multi-instance:** counter hanya hidup di memori satu instance proses — di deployment serverless/multi-instance (mis. Vercel) tiap instance punya counter sendiri, sehingga batas efektif adalah limit × jumlah instance aktif, counter hilang saat instance mati/cold start, dan request yang mendarat di instance berbeda tidak saling terlihat. Ini cukup untuk MVP/demo, bukan jaminan anti-brute-force ketat; batas ketat lintas instance membutuhkan shared store (Redis/DB) sebagai follow-up.
 - **IP klien:** jangan pernah percaya `X-Forwarded-For` mentah. Hanya pakai header itu jika `RemoteAddr` termasuk `TRUSTED_PROXIES` (CIDR); ambil hop paling kanan yang bukan proxy tepercaya. Jika `TRUSTED_PROXIES` kosong → pakai `RemoteAddr`.
 - Kunci map rate limit wajib dibatasi/di-cleanup agar tidak jadi vektor memory exhaustion (hapus entry idle).
 
@@ -151,7 +154,7 @@ Referensi standar terbaru yang dirujuk (dicek 23 Desember 2026):
   selama telepon bukan bukti kepemilikan.
 - Residual risk telepon: nomor telepon bisa di-squatting lewat register
   karena belum ada verifikasi OTP (di luar scope MVP). Mitigasi saat ini:
-  rate limit register/login per IP dan login Google tidak bergantung
+  rate limit register per IP, login per IP+identifier (#48), dan login Google tidak bergantung
   telepon. Verifikasi OTP adalah follow-up sebelum telepon dipakai
   sebagai bukti kepemilikan apa pun.
 - Ganti email/telepon lewat `PATCH /customers/me` wajib re-auth

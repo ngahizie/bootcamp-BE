@@ -43,7 +43,7 @@ Kontrak resmi antara `bootcamp-BE` dan `bootcamp-FE`. Mengikuti `../Docs/api-con
 | 409 | `SLOT_ALREADY_BOOKED` | Slot beririsan dengan booking aktif lain |
 | 413 | `PAYLOAD_TOO_LARGE` | Body request melebihi batas 1 MB |
 | 415 | `UNSUPPORTED_MEDIA_TYPE` | Endpoint dengan body JSON menerima Content-Type selain `application/json` |
-| 429 | `RATE_LIMITED` | Melebihi rate limit per IP atau batas 3 booking aktif per WA per tanggal |
+| 429 | `RATE_LIMITED` | Melebihi rate limit (per IP; login per IP+identifier) atau batas 3 booking aktif per WA per tanggal |
 | 500 | `INTERNAL_ERROR` | Kesalahan internal server (tanpa detail internal; sertakan `request_id`) |
 
 - `429` menyertakan header `Retry-After` (detik).
@@ -300,7 +300,7 @@ Response `200`:
 Header response: `Set-Cookie: admin_session=<jwt>; Path=/; HttpOnly; SameSite=Lax; [Secure]; Max-Age=86400`.
 - **Tidak ada `access_token` di body** (keputusan ADR-003). FE cukup menyimpan state `user` di memori dan memanggil `GET /auth/me` saat load.
 - Gagal kredensial → `401 UNAUTHORIZED` dengan pesan generik `"Email atau password salah"` (tidak membedakan email tidak ada vs password salah).
-- Rate limit 5/menit/IP → `429 RATE_LIMITED` + `Retry-After`.
+- Rate limit 5 percobaan gagal/menit per IP+email → `429 RATE_LIMITED` + `Retry-After`; login sukses me-reset counter (issue #48).
 
 ### 3.2 Cek Sesi
 `GET /api/v1/auth/me` (cookie valid wajib)
@@ -507,6 +507,6 @@ sebagai token admin, begitu pula sebaliknya. Token tidak pernah ada di body.
   tidak ditampilkan dan tidak dicocokkan lewat nomor telepon (tanpa
   verifikasi itu risiko IDOR/PII). Tanpa sesi/token admin → `401`.
 
-Register/login/google di-rate-limit per IP seperti login admin; PATCH/logout
+Register/google di-rate-limit per IP; login pelanggan 5 percobaan gagal/menit per IP+identifier dan login sukses me-reset counter, sama seperti login admin (issue #48) — pengguna berbeda di IP yang sama tidak saling memblokir. PATCH/logout
 wajib Origin allowlist (CSRF). Objek `customer`:
 `{id, nama, email, telepon, kota, provider, needs_profile_completion}`.
