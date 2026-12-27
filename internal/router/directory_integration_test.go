@@ -70,7 +70,7 @@ func TestPublicDirectoryEndpoint_EndToEnd(t *testing.T) {
 		t.Helper()
 		if _, err := pool.Exec(ctx, `
 			INSERT INTO businesses (slug, nama_usaha, deskripsi, alamat, no_wa, jam_buka, jam_tutup,
-				area, category, rating, starting_price, image_url, lat, lng)
+				area, category, rating, starting_price, foto_utama, lat, lng)
 			VALUES ($1, $2, $3, $4, '6281234567890', '09:00', '20:00',
 				$5, $6, $7, $8, $9, $10, $11)`,
 			slug, nama, deskripsi, alamat, area, category, rating, startingPrice, imageURL, lat, lng); err != nil {

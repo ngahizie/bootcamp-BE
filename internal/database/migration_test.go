@@ -262,3 +262,80 @@ func TestMigration001_DownRemovesTables(t *testing.T) {
 		}
 	}
 }
+
+// TestMigrationNormalization_UpDownUp membuktikan issue #40: migrasi
+// 000003-000006 di atas baseline 000001+000002, constraint negatif, lalu
+// siklus down (000006..000003) dan up lagi dalam schema uji terpisah.
+func TestMigrationNormalization_UpDownUp(t *testing.T) {
+	ups := []string{
+		migUp,
+		"../../migrations/000002_business_directory.up.sql",
+		"../../migrations/000003_business_categories_and_directory_normalization.up.sql",
+		"../../migrations/000004_customers.up.sql",
+		"../../migrations/000005_business_photos_breaks_status_and_duration.up.sql",
+		"../../migrations/000006_db_triggers_constraints_and_rls.up.sql",
+	}
+	downs := []string{
+		"../../migrations/000006_db_triggers_constraints_and_rls.down.sql",
+		"../../migrations/000005_business_photos_breaks_status_and_duration.down.sql",
+		"../../migrations/000004_customers.down.sql",
+		"../../migrations/000003_business_categories_and_directory_normalization.down.sql",
+	}
+	tx := openMigrationTx(t, ups...)
+	seedReferenceRows(t, tx)
+	ctx := context.Background()
+
+	// Seed kategori baku + FK menolak kategori bebas.
+	var categories int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM business_categories`).Scan(&categories); err != nil || categories != 3 {
+		t.Fatalf("business_categories = %d, err %v; want 3", categories, err)
+	}
+	execOK(t, tx, `UPDATE businesses SET category = 'health', foto_utama = 'https://img.example/a.jpg' WHERE id = $1`, bizAID)
+	expectSQLState(t, tx, "23503", `UPDATE businesses SET category = 'kategori-ngawur' WHERE id = $1`, bizAID)
+
+	// Foto maks urutan 6 dan unik per usaha.
+	execOK(t, tx, `INSERT INTO business_photos (business_id, url, sort_order) VALUES ($1, 'https://img.example/1.jpg', 1)`, bizAID)
+	expectSQLState(t, tx, "23514", `INSERT INTO business_photos (business_id, url, sort_order) VALUES ($1, 'https://img.example/7.jpg', 7)`, bizAID)
+	expectSQLState(t, tx, "23505", `INSERT INTO business_photos (business_id, url, sort_order) VALUES ($1, 'https://img.example/dup.jpg', 1)`, bizAID)
+
+	// Jeda tambahan tidak boleh tumpang tindih pada usaha yang sama.
+	execOK(t, tx, `INSERT INTO business_break_windows (business_id, jam_mulai, jam_selesai) VALUES ($1, '15:00', '15:30')`, bizAID)
+	expectSQLState(t, tx, "23P01", `INSERT INTO business_break_windows (business_id, jam_mulai, jam_selesai) VALUES ($1, '15:15', '15:45')`, bizAID)
+	execOK(t, tx, `INSERT INTO business_break_windows (business_id, jam_mulai, jam_selesai) VALUES ($1, '15:15', '15:45')`, bizBID)
+
+	// Durasi fleksibel 13 menit diterima, 0 ditolak.
+	execOK(t, tx, `INSERT INTO services (business_id, nama_layanan, harga, durasi_menit) VALUES ($1, 'Express', 10000, 13)`, bizAID)
+	expectSQLState(t, tx, "23514", `INSERT INTO services (business_id, nama_layanan, harga, durasi_menit) VALUES ($1, 'Nol', 10000, 0)`, bizAID)
+
+	// Status open tidak boleh membawa tanggal tutup.
+	expectSQLState(t, tx, "23514", `UPDATE businesses SET tutup_sampai_tanggal = '2026-12-31' WHERE id = $1`, bizAID)
+	execOK(t, tx, `UPDATE businesses SET status_toko = 'closed', tutup_sampai_tanggal = '2026-12-31' WHERE id = $1`, bizAID)
+
+	// Customers: local wajib password+telepon, google wajib google_sub.
+	execOK(t, tx, `INSERT INTO customers (nama, email, telepon, password_hash) VALUES ('Budi Santoso', 'budi@example.com', '6281234567890', 'hash')`)
+	execOK(t, tx, `INSERT INTO customers (nama, email, provider, google_sub) VALUES ('Siti Aminah', 'siti@example.com', 'google', 'sub-123')`)
+	expectSQLState(t, tx, "23514", `INSERT INTO customers (nama, email, password_hash) VALUES ('Tanpa Telepon', 'x@example.com', 'hash')`)
+	expectSQLState(t, tx, "23514", `INSERT INTO customers (nama, email, provider) VALUES ('Tanpa Sub', 'y@example.com', 'google')`)
+
+	// Trigger updated_at + RLS aktif di semua tabel.
+	var rlsCount int
+	if err := tx.QueryRow(ctx, `
+		SELECT count(*) FROM pg_class c
+		JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE n.nspname = current_schema() AND c.relrowsecurity`).Scan(&rlsCount); err != nil || rlsCount != 10 {
+		t.Fatalf("tabel RLS = %d, err %v; want 10", rlsCount, err)
+	}
+
+	// Down 000006..000003 lalu up lagi harus bersih. Layanan 13 menit
+	// dihapus dulu karena down 000005 memulihkan kelipatan 5.
+	execOK(t, tx, `DELETE FROM services WHERE durasi_menit = 13`)
+	for _, path := range downs {
+		execSQLFile(t, tx, path)
+	}
+	for _, path := range ups[2:] {
+		execSQLFile(t, tx, path)
+	}
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM business_categories`).Scan(&categories); err != nil || categories != 3 {
+		t.Fatalf("setelah up ulang business_categories = %d, err %v; want 3", categories, err)
+	}
+}

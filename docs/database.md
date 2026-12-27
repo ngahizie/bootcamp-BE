@@ -128,15 +128,18 @@ Profil dan pengaturan operasional satu UMKM.
 | `jam_istirahat_selesai` | TIME | yes | — | lihat di atas |
 | `enable_staff_selection` | BOOLEAN | no | `FALSE` | MVP hanya `FALSE` (OD-01); disimpan untuk kompatibilitas kontrak |
 | `timezone` | VARCHAR(64) | no | `'Asia/Jakarta'` | IANA timezone; validasi di service |
-| `category` | VARCHAR(50) | yes | — | Kategori direktori publik (mis. `fashion-style`, `health`, `restaurant-cafe`); teks bebas, bukan enum DB |
+| `category` | VARCHAR(50) | yes | — | FK → `business_categories(slug)` (000003, issue #40); hanya `fashion-style`, `health`, `restaurant-cafe` |
 | `area` | VARCHAR(100) | yes | — | Nama area/wilayah untuk pencarian direktori |
 | `lat` | DOUBLE PRECISION | yes | — | `chk_business_lat`: NULL atau -90..90 |
 | `lng` | DOUBLE PRECISION | yes | — | `chk_business_lng`: NULL atau -180..180; `chk_business_latlng_pair`: `(lat IS NULL) = (lng IS NULL)` (koordinat wajib berpasangan) |
 | `rating` | NUMERIC(2,1) | no | `0` | `chk_business_rating`: 0..5; nilai `0` berarti belum ada rating |
-| `image_url` | TEXT | yes | — | URL gambar UMKM (validasi konten di sisi seed/admin) |
+| `foto_utama` | TEXT | yes | — | Foto utama kanonik (000003 menggantikan `image_url`); API direktori tetap mengembalikan alias `image_url` |
+| `review_count` | INTEGER | no | `0` | CHECK ≥ 0 (000003) |
+| `status_toko` | VARCHAR(30) | no | `'open'` | `open`/`closing_after_queue`/`closed` (000005) |
+| `tutup_sampai_tanggal` | DATE | yes | — | Wajib NULL saat `status_toko='open'` (000005) |
 | `starting_price` | BIGINT | yes | — | `chk_business_starting_price`: NULL atau ≥ 0 (rupiah) |
 | `created_at` | TIMESTAMPTZ | no | `NOW()` | |
-| `updated_at` | TIMESTAMPTZ | no | `NOW()` | Di-update aplikasi saat perubahan |
+| `updated_at` | TIMESTAMPTZ | no | `NOW()` | Trigger `set_updated_at()` (000006) |
 
 > Kolom direktori (`category` … `starting_price`) ditambahkan migrasi `000002_business_directory` (issue #26). Semua nullable kecuali `rating` (default 0) sehingga baris `businesses` lama tetap valid tanpa backfill. Atribut direktori belum dapat diubah lewat `PUT /api/v1/admin/business`.
 
@@ -500,3 +503,28 @@ Lingkungan: `psql (PostgreSQL) 18.3`, database tes terpisah `reservasi_umkm_test
 - **OD-02:** Apakah harga/nama layanan perlu di-snapshot di booking untuk riwayat transaksi (saat ini join layanan terkini).
 - **OD-03:** Apakah butuh RLS PostgreSQL sebagai defense-in-depth multi-tenant (saat ini isolasi lewat query + tes IDOR + role least-privilege).
 - **OD-04:** Revocation/refresh token admin (saat ini JWT stateless 24 jam di cookie HttpOnly).
+
+
+## 4. Normalisasi Issue #40 (migrasi 000003–000006)
+
+`000002_business_directory` sudah ter-merge lewat PR #32, jadi rancangan
+issue #40 dilanjutkan tanpa menulis ulang migrasi terpakai:
+
+- `000003_business_categories_and_directory_normalization` — lookup
+  `business_categories` (seed `fashion-style`, `health`, `restaurant-cafe`),
+  FK `businesses.category`, `review_count`, `foto_utama` kanonik
+  (`image_url` di-backfill lalu di-drop; alias API dipertahankan di query).
+- `000004_customers` — `customers` (local wajib password+telepon, google
+  wajib `google_sub`, `avatar_url`), `bookings.customer_id` ON DELETE SET
+  NULL + index riwayat. Menggantikan migrasi PR #36.
+- `000005_business_photos_breaks_status_and_duration` — `business_photos`
+  (urutan 1–6 unik per usaha, API mengembalikan `galeri_foto` terurut),
+  `business_break_windows` (exclusion GIST anti-overlap), `status_toko` +
+  `tutup_sampai_tanggal`, durasi layanan fleksibel 1–480 menit.
+  Menggantikan migrasi PR #39 (galeri JSONB).
+- `000006_db_triggers_constraints_and_rls` — `users.nama`/`role`/cek email,
+  trigger `set_updated_at()` di businesses/users/customers/services/bookings,
+  RLS + `REVOKE ALL FROM anon, authenticated` di seluruh 10 tabel.
+
+Seeder demo (#14) belum ada di repo; saat dibuat, seeder wajib idempotent dan
+mengisi kategori baku di atas sebelum `businesses.category`.
