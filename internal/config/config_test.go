@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-const testSecret = "ganti-dengan-secret-uji-minimal-32-karakter" // 32 byte, bukan placeholder
+const testSecret = "0123456789abcdef" + "0123456789abcdef" // 32 byte, bukan placeholder
 
 func baseEnv() map[string]string {
 	return map[string]string{
@@ -61,6 +61,7 @@ func TestFromLookup_InvalidConfigs(t *testing.T) {
 		{"database without name", func(e map[string]string) { e["DATABASE_URL"] = "postgres://localhost:5432/" }, "database name"},
 		{"short jwt secret", func(e map[string]string) { e["JWT_SECRET"] = "too-short" }, "at least 32 bytes"},
 		{"placeholder jwt secret", func(e map[string]string) { e["JWT_SECRET"] = "change-me-change-me-change-me-change-me" }, "random value"},
+		{"placeholder ganti-dengan", func(e map[string]string) { e["JWT_SECRET"] = "ganti-dengan-secret-acak-minimal-32-karakter" }, "random value"},
 		{"invalid app env", func(e map[string]string) { e["APP_ENV"] = "staging" }, "APP_ENV"},
 		{"invalid port", func(e map[string]string) { e["APP_PORT"] = "70000" }, "APP_PORT"},
 		{"port not integer", func(e map[string]string) { e["APP_PORT"] = "abc" }, "APP_PORT"},
