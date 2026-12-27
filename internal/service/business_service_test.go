@@ -9,9 +9,24 @@ import (
 )
 
 type fakeBusinessStore struct {
-	business domain.Business
-	err      error
-	updated  *domain.Business
+	business        domain.Business
+	err             error
+	updated         *domain.Business
+	statusChange    *domain.BusinessStatusChange
+	statusCancelled int
+	statusResult    domain.Business
+}
+
+func (f *fakeBusinessStore) UpdateBusinessStatus(_ context.Context, change domain.BusinessStatusChange) (domain.Business, int, error) {
+	if f.err != nil {
+		return domain.Business{}, 0, f.err
+	}
+	f.statusChange = &change
+	result := f.statusResult
+	if result.ID == "" {
+		result = f.business
+	}
+	return result, f.statusCancelled, nil
 }
 
 func (f *fakeBusinessStore) GetBySlug(_ context.Context, _ string) (domain.Business, error) {
@@ -64,7 +79,7 @@ func validBusinessInput() UpdateBusinessInput {
 
 func TestBusinessService_UpdateNormalizesInput(t *testing.T) {
 	store := &fakeBusinessStore{}
-	svc := NewBusinessService(store, &fakeActiveServiceLister{})
+	svc := NewBusinessService(store, &fakeActiveServiceLister{}, nil)
 	input := validBusinessInput()
 	weekly := []int{6, 1}
 	special := []string{"2026-12-31", "2026-12-25"}
@@ -93,7 +108,7 @@ func TestBusinessService_UpdateNormalizesInput(t *testing.T) {
 }
 
 func TestBusinessService_UpdateAcceptsNullBreakAndMaps(t *testing.T) {
-	svc := NewBusinessService(&fakeBusinessStore{}, &fakeActiveServiceLister{})
+	svc := NewBusinessService(&fakeBusinessStore{}, &fakeActiveServiceLister{}, nil)
 	input := validBusinessInput()
 	input.LinkGmaps = nil
 	input.JamIstirahatMulai = nil
@@ -149,7 +164,7 @@ func TestBusinessService_UpdateRejectsInvalidInput(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			store := &fakeBusinessStore{}
-			svc := NewBusinessService(store, &fakeActiveServiceLister{})
+			svc := NewBusinessService(store, &fakeActiveServiceLister{}, nil)
 			input := validBusinessInput()
 			tc.mutate(&input)
 			_, err := svc.UpdateAdminBusiness(context.Background(), testBusinessID, input)
@@ -172,6 +187,7 @@ func TestBusinessService_PublicProfileOnlyActiveServices(t *testing.T) {
 	svc := NewBusinessService(
 		&fakeBusinessStore{business: domain.Business{ID: testBusinessID, Slug: "usaha-a"}},
 		lister,
+		nil,
 	)
 	business, services, err := svc.GetPublicProfile(context.Background(), "usaha-a")
 	if err != nil {

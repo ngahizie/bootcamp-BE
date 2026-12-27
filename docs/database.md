@@ -138,6 +138,10 @@ Profil dan pengaturan operasional satu UMKM.
 | `status_toko` | VARCHAR(30) | no | `'open'` | `open`/`closing_after_queue`/`closed` (000005) |
 | `tutup_sampai_tanggal` | DATE | yes | — | Wajib NULL saat `status_toko='open'` (000005) |
 | `starting_price` | BIGINT | yes | — | `chk_business_starting_price`: NULL atau ≥ 0 (rupiah) |
+| `foto_utama` | TEXT | yes | — | URL `https://` maks 500 karakter (validasi di service); migrasi `000003_business_photos_status` |
+| `galeri_foto` | JSONB | no | `'[]'` | `chk_business_galeri_foto`: array JSON maks 6 URL `https://` (validasi URL di service) |
+| `status_toko` | VARCHAR(30) | no | `'open'` | `chk_business_status_toko`: `open` / `closing_after_queue` / `closed` |
+| `tutup_sampai_tanggal` | DATE | yes | — | Toko efektif menerima booking lagi mulai tanggal ini (`closed` dan `closing_after_queue`); `NULL` pada `closed` = tutup tanpa batas |
 | `created_at` | TIMESTAMPTZ | no | `NOW()` | |
 | `updated_at` | TIMESTAMPTZ | no | `NOW()` | Trigger `set_updated_at()` (000006) |
 

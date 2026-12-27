@@ -18,11 +18,31 @@ import (
 )
 
 type fakeAdminBusinessService struct {
-	business   domain.Business
-	err        error
-	gotTenant  string
-	gotInput   service.UpdateBusinessInput
-	updateCall bool
+	business     domain.Business
+	err          error
+	gotTenant    string
+	gotInput     service.UpdateBusinessInput
+	updateCall   bool
+	statusResult service.BusinessStatusResult
+	statusErr    error
+	gotStatus    service.BusinessStatusInput
+	statusCalled bool
+}
+
+func (f *fakeAdminBusinessService) UpdateBusinessStatus(
+	_ context.Context, businessID string, input service.BusinessStatusInput,
+) (service.BusinessStatusResult, error) {
+	f.gotTenant = businessID
+	f.gotStatus = input
+	f.statusCalled = true
+	if f.statusErr != nil {
+		return service.BusinessStatusResult{}, f.statusErr
+	}
+	result := f.statusResult
+	if result.Business.ID == "" {
+		result.Business = f.business
+	}
+	return result, nil
 }
 
 func (f *fakeAdminBusinessService) GetAdminBusiness(_ context.Context, businessID string) (domain.Business, error) {

@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -24,14 +25,14 @@ func NewBusinessRepository(pool *pgxpool.Pool) *BusinessRepository {
 	return &BusinessRepository{pool: pool}
 }
 
-const businessSelect = `
-SELECT id::text, slug, nama_usaha, deskripsi, alamat, link_gmaps, no_wa,
+const businessColumns = `id::text, slug, nama_usaha, deskripsi, alamat, link_gmaps, no_wa,
        to_char(jam_buka, 'HH24:MI'), to_char(jam_tutup, 'HH24:MI'),
        to_char(jam_istirahat_mulai, 'HH24:MI'),
        to_char(jam_istirahat_selesai, 'HH24:MI'),
-       enable_staff_selection, timezone, created_at, updated_at
-FROM businesses
-`
+       enable_staff_selection, timezone, created_at, updated_at,
+       foto_utama, galeri_foto::text, status_toko, tutup_sampai_tanggal::text`
+
+const businessSelect = `SELECT ` + businessColumns + ` FROM businesses `
 
 // GetBySlug mengambil usaha berdasarkan slug publik beserta hari liburnya.
 // Mengembalikan domain.ErrNotFound bila slug tidak terdaftar.
@@ -52,24 +53,31 @@ func (r *BusinessRepository) GetByID(ctx context.Context, businessID string) (do
 // pada libur khusus tidak ada di kontrak API, sehingga penggantian set
 // mengosongkannya.
 func (r *BusinessRepository) UpdateSettings(ctx context.Context, business domain.Business) (domain.Business, error) {
+	galeri := business.GaleriFoto
+	if galeri == nil {
+		galeri = []string{}
+	}
+	galeriJSON, err := json.Marshal(galeri)
+	if err != nil {
+		return domain.Business{}, fmt.Errorf("marshal galeri_foto: %w", err)
+	}
 	var updated domain.Business
-	err := database.WithinTx(ctx, r.pool, func(tx pgx.Tx) error {
+	err = database.WithinTx(ctx, r.pool, func(tx pgx.Tx) error {
 		row := tx.QueryRow(ctx, `
 			UPDATE businesses
 			SET nama_usaha = $2, deskripsi = $3, alamat = $4, link_gmaps = $5,
 			    no_wa = $6, jam_buka = $7::time, jam_tutup = $8::time,
 			    jam_istirahat_mulai = $9::time, jam_istirahat_selesai = $10::time,
-			    enable_staff_selection = $11, updated_at = NOW()
+			    enable_staff_selection = $11, foto_utama = $12,
+			    galeri_foto = $13::jsonb, status_toko = $14,
+			    tutup_sampai_tanggal = $15::date, updated_at = NOW()
 			WHERE id = $1
-			RETURNING id::text, slug, nama_usaha, deskripsi, alamat, link_gmaps, no_wa,
-			          to_char(jam_buka, 'HH24:MI'), to_char(jam_tutup, 'HH24:MI'),
-			          to_char(jam_istirahat_mulai, 'HH24:MI'),
-			          to_char(jam_istirahat_selesai, 'HH24:MI'),
-			          enable_staff_selection, timezone, created_at, updated_at`,
+			RETURNING `+businessColumns,
 			business.ID, business.NamaUsaha, business.Deskripsi, business.Alamat,
 			business.LinkGmaps, business.NoWA, business.JamBuka, business.JamTutup,
 			business.JamIstirahatMulai, business.JamIstirahatSelesai,
-			business.EnableStaffSelection,
+			business.EnableStaffSelection, business.FotoUtama,
+			string(galeriJSON), string(business.StatusToko), business.TutupSampaiTanggal,
 		)
 		scanned, err := scanBusiness(row)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -92,6 +100,60 @@ func (r *BusinessRepository) UpdateSettings(ctx context.Context, business domain
 	return updated, nil
 }
 
+// UpdateBusinessStatus menerapkan perubahan status toko (issue #35) dalam
+// satu transaksi: update businesses.status_toko/tutup_sampai_tanggal, bila
+// diminta batalkan booking aktif (menunggu/sedang_dilayani) pada tanggal
+// tertentu dan hitung jumlahnya, lalu hapus libur khusus tanggal tertentu.
+// Usaha yang tidak ada menghasilkan domain.ErrNotFound tanpa perubahan.
+func (r *BusinessRepository) UpdateBusinessStatus(
+	ctx context.Context, change domain.BusinessStatusChange,
+) (domain.Business, int, error) {
+	var updated domain.Business
+	cancelled := 0
+	err := database.WithinTx(ctx, r.pool, func(tx pgx.Tx) error {
+		scanned, err := scanBusiness(tx.QueryRow(ctx, `
+			UPDATE businesses
+			SET status_toko = $2, tutup_sampai_tanggal = $3::date, updated_at = NOW()
+			WHERE id = $1
+			RETURNING `+businessColumns,
+			change.BusinessID, string(change.Status), change.TutupSampaiTanggal))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("update business status: %w", err)
+		}
+		if change.CancelBookingsDate != "" {
+			tag, err := tx.Exec(ctx, `
+				UPDATE bookings SET status = 'batal', updated_at = NOW()
+				WHERE business_id = $1 AND tanggal = $2::date
+				  AND status IN ('menunggu', 'sedang_dilayani')`,
+				change.BusinessID, change.CancelBookingsDate)
+			if err != nil {
+				return fmt.Errorf("cancel active bookings: %w", err)
+			}
+			cancelled = int(tag.RowsAffected())
+		}
+		if change.DeleteSpecialHolidayDate != "" {
+			if _, err := tx.Exec(ctx, `
+				DELETE FROM business_special_holidays
+				WHERE business_id = $1 AND holiday_date = $2::date`,
+				change.BusinessID, change.DeleteSpecialHolidayDate); err != nil {
+				return fmt.Errorf("delete special holiday: %w", err)
+			}
+		}
+		if err := loadHolidays(ctx, tx, &scanned); err != nil {
+			return err
+		}
+		updated = scanned
+		return nil
+	})
+	if err != nil {
+		return domain.Business{}, 0, err
+	}
+	return updated, cancelled, nil
+}
+
 func (r *BusinessRepository) getOne(ctx context.Context, query string, arg string) (domain.Business, error) {
 	business, err := scanBusiness(r.pool.QueryRow(ctx, query, arg))
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -108,6 +170,7 @@ func (r *BusinessRepository) getOne(ctx context.Context, query string, arg strin
 
 func scanBusiness(row pgx.Row) (domain.Business, error) {
 	var business domain.Business
+	var galeriJSON, status string
 	err := row.Scan(
 		&business.ID, &business.Slug, &business.NamaUsaha, &business.Deskripsi,
 		&business.Alamat, &business.LinkGmaps, &business.NoWA,
@@ -115,12 +178,26 @@ func scanBusiness(row pgx.Row) (domain.Business, error) {
 		&business.JamIstirahatMulai, &business.JamIstirahatSelesai,
 		&business.EnableStaffSelection, &business.Timezone,
 		&business.CreatedAt, &business.UpdatedAt,
+		&business.FotoUtama, &galeriJSON, &status, &business.TutupSampaiTanggal,
 	)
 	if err != nil {
 		return domain.Business{}, err
 	}
 	business.HariLiburRutin = []int{}
 	business.TanggalLiburKhusus = []string{}
+	business.GaleriFoto = []string{}
+	if galeriJSON != "" && galeriJSON != "null" {
+		if err := json.Unmarshal([]byte(galeriJSON), &business.GaleriFoto); err != nil {
+			return domain.Business{}, fmt.Errorf("decode galeri_foto: %w", err)
+		}
+		if business.GaleriFoto == nil {
+			business.GaleriFoto = []string{}
+		}
+	}
+	business.StatusToko = domain.StatusToko(status)
+	if business.StatusToko == "" {
+		business.StatusToko = domain.StatusTokoOpen
+	}
 	return business, nil
 }
 
