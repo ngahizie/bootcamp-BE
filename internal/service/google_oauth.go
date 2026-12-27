@@ -183,7 +183,9 @@ func (c *GoogleOAuthClient) doJSON(req *http.Request, dst any) error {
 // diganti turunan bagian lokal email atau "Pelanggan". Tanpa ini pengguna
 // bernama 1 karakter / >120 karakter gagal login Google permanen (500).
 func normalizeGoogleName(name, email string) string {
-	nama := strings.TrimSpace(name)
+	// Runtuhkan whitespace berurutan dulu agar pemotongan 120 rune tidak
+	// menyisakan nama 1 karakter (mis. "a" + spasi panjang + teks panjang).
+	nama := strings.Join(strings.Fields(name), " ")
 	if utf8.RuneCountInString(nama) < 2 {
 		local := strings.Split(email, "@")[0]
 		local = strings.NewReplacer(".", " ", "_", " ", "-", " ", "+", " ").Replace(local)
@@ -194,6 +196,9 @@ func normalizeGoogleName(name, email string) string {
 	}
 	if utf8.RuneCountInString(nama) > 120 {
 		nama = strings.TrimSpace(string([]rune(nama)[:120]))
+	}
+	if utf8.RuneCountInString(nama) < 2 {
+		nama = "Pelanggan"
 	}
 	return nama
 }

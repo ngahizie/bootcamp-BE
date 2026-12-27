@@ -138,8 +138,16 @@ Referensi standar terbaru yang dirujuk (dicek 23 Desember 2026):
   Google dengan email yang sama dengan akun lokal **menautkan** akun itu
   ke subject Google (bukan 409 permanen). Ini jalur pemulihan korban
   squatting email — pemilik email asli selalu bisa masuk lewat Google.
-  Akun lokal tetap bisa login password; subject Google lain dengan email
-  sama ditolak konflik.
+  Saat linking, password lokal lama **diinvalidasi**
+  (`password_hash = NULL`, `provider = 'google'`) agar squatter tidak bisa
+  login lagi dengan password hasil squatting dan korban bisa mengganti
+  telepon hasil squatting tanpa `current_password` penyerang.
+  Konsekuensinya: pemilik asli yang register lokal lalu login Google
+  kehilangan login password dan menjadi google-only. Subject Google lain
+  dengan email sama ditolak konflik. Residual: sesi JWT penyerang yang
+  sudah terbit sebelum linking tetap hidup sampai `exp` (JWT stateless,
+  OD-04); squatting telepon tanpa OTP diterima sebagai residual MVP
+  selama telepon bukan bukti kepemilikan.
 - Residual risk telepon: nomor telepon bisa di-squatting lewat register
   karena belum ada verifikasi OTP (di luar scope MVP). Mitigasi saat ini:
   rate limit register/login per IP dan login Google tidak bergantung

@@ -15,7 +15,7 @@ import (
 	"github.com/ngahizie/bootcamp-be/internal/service"
 )
 
-// TestCustomerRepository_Integration menjalankan migrasi 000001+000003 dan
+// TestCustomerRepository_Integration menjalankan migrasi 000001+000004 dan
 // alur register/login/update pelanggan terhadap PostgreSQL nyata di schema
 // sementara. Skip jelas bila TEST_DATABASE_URL tidak diset.
 func TestCustomerRepository_Integration(t *testing.T) {
@@ -41,7 +41,7 @@ func TestCustomerRepository_Integration(t *testing.T) {
 	defer func() { _, _ = pool.Exec(context.Background(), "DROP SCHEMA "+schema+" CASCADE") }()
 	for _, file := range []string{
 		"../../migrations/000001_init_schema.up.sql",
-		"../../migrations/000003_customers.up.sql",
+		"../../migrations/000004_customers.up.sql",
 	} {
 		migration, err := os.ReadFile(file)
 		if err != nil {
@@ -123,6 +123,20 @@ func TestCustomerRepository_Integration(t *testing.T) {
 		history[1].KodeBooking != "INV-OLD001" ||
 		history[0].NamaUsaha != "Barber A" || history[0].NamaLayanan != "Potong" {
 		t.Fatalf("history = %+v", history)
+	}
+	// Linking Google menginvalidasi password lokal lama (anti-squatting):
+	// akun menjadi google-only dan login password lama gagal generik.
+	repo := repository.NewCustomerRepository(pool)
+	linked, err := repo.LinkGoogle(ctx, registered.Customer.ID, "google-sub-sari")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if linked.Provider != "google" || linked.PasswordHash != nil ||
+		linked.GoogleSub == nil || *linked.GoogleSub != "google-sub-sari" {
+		t.Fatalf("linked = %+v", linked)
+	}
+	if _, err := svc.Login(ctx, "sari@example.com", "password-kuat"); !errors.Is(err, domain.ErrInvalidCredentials) {
+		t.Fatalf("login password lama setelah linking: err = %v", err)
 	}
 	// bookings.customer_id ada dan nullable.
 	var customerID *string

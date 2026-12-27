@@ -198,12 +198,37 @@ Sumber tunggal reservasi online & walk-in.
 | `status` | VARCHAR(20) | no | default `'menunggu'`; CHECK in (`menunggu`,`sedang_dilayani`,`selesai`,`batal`) |
 | `sumber` | VARCHAR(20) | no | default `'online'`; CHECK in (`online`,`walk_in`) |
 | `slot_range` | INT4RANGE | generated | `GENERATED ALWAYS AS (CASE WHEN jam_selesai > jam_mulai THEN int4range(menit(jam_mulai), menit(jam_selesai), '[)') ELSE NULL END) STORED` |
+| `customer_id` | UUID | yes | FK → `customers(id)` ON DELETE SET NULL (migrasi `000004_customers`); NULL untuk booking tamu/walk-in |
 | `created_at` | TIMESTAMPTZ | no | `NOW()` |
 | `updated_at` | TIMESTAMPTZ | no | `NOW()` |
 | — | CHECK | — | `chk_booking_time`: `jam_selesai > jam_mulai` |
 | — | EXCLUDE | — | `excl_bookings_no_overlap`: `USING GIST (business_id WITH =, tanggal WITH =, slot_range WITH &&) WHERE status IN ('menunggu','sedang_dilayani')` |
 
 > **Kenapa `slot_range` memakai menit?** `jam_mulai`/`jam_selesai` adalah `TIME` lokal tanpa tanggal; mengubahnya ke `int4range` menit sejak 00:00 membuat operator overlap `&&` bekerja pada rentang half-open `[mulai, selesai)`. Booking `09:00–09:30` (`[540,570)`) dan `09:30–10:00` (`[570,600)`) tidak bentrok, sedangkan `09:15–09:45` (`[555,585)`) bentrok dan ditolak PostgreSQL dengan SQLSTATE `23P01`.
+
+### 3.7 `customers` (migrasi `000004_customers`, issue #33)
+Akun pelanggan SIRAM, terpisah dari `users` admin. Login lokal
+(email/telepon + password Argon2id) atau Google OAuth.
+
+| Kolom | Tipe | Null | Constraint/Catatan |
+|---|---|---|---|
+| `id` | UUID | no | PK |
+| `nama` | VARCHAR(120) | no | CHECK panjang trim 2–120 |
+| `email` | VARCHAR(150) | no | UNIQUE, lowercase |
+| `telepon` | VARCHAR(20) | yes | UNIQUE, format `628…` |
+| `kota` | VARCHAR(100) | no | default `''` |
+| `password_hash` | VARCHAR(255) | yes | Argon2id; NULL untuk akun google-only |
+| `provider` | VARCHAR(20) | no | `local` \| `google`; local wajib password, google wajib `google_sub` |
+| `google_sub` | VARCHAR(255) | yes | UNIQUE, subject Google |
+| `needs_profile_completion` | BOOLEAN | no | true bila telepon/kota belum lengkap |
+| `created_at`/`updated_at` | TIMESTAMPTZ | no | `NOW()` |
+
+RLS aktif tanpa policy + `REVOKE ALL` dari `anon`/`authenticated`
+(Supabase); hanya backend Go yang mengakses. Linking Google ke akun
+lokal menginvalidasi password lama (lihat `security.md` §6.5).
+Catatan koordinasi: PR #42 menyediakan `000004_customers` kanonik;
+bila #42 merge lebih dulu, migrasi di PR #36 dibuang dan memakai
+yang dari #42. Jangan terapkan ke Supabase sebelum urutan merge jelas.
 
 ## 4. DDL Referensi (Terverifikasi)
 

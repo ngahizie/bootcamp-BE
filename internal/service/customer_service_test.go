@@ -64,6 +64,8 @@ func (f *fakeCustomerStore) LinkGoogle(_ context.Context, id, sub string) (domai
 		}
 	}
 	c.GoogleSub = &sub
+	c.PasswordHash = nil
+	c.Provider = "google"
 	c.NeedsProfileCompletion = c.Telepon == nil || c.Kota == ""
 	f.byID[id] = c
 	return c, nil
@@ -242,6 +244,22 @@ func TestCustomerGoogleLinksLocalAccount(t *testing.T) {
 	}
 	if result.IsNew || result.Customer.ID != registered.Customer.ID || result.Customer.NeedsProfileCompletion {
 		t.Fatalf("linking: %+v", result.Customer)
+	}
+	// Password lokal lama (milik squatter) terinvalidasi saat linking:
+	// login password gagal generik, akun menjadi google-only.
+	if result.Customer.Provider != "google" || result.Customer.PasswordHash != nil {
+		t.Fatalf("setelah linking harus google-only: %+v", result.Customer)
+	}
+	if _, err := svc.Login(ctx, "budi@example.com", "password-penyerang"); !errors.Is(err, domain.ErrInvalidCredentials) {
+		t.Fatalf("login password lama setelah linking: err = %v", err)
+	}
+	// Korban bisa mengganti telepon hasil squatting tanpa current_password
+	// karena akun sudah google-only (tidak ada password untuk re-auth).
+	teleponBaru := "081234567899"
+	updated, err := svc.UpdateProfile(ctx, CustomerIdentity{CustomerID: registered.Customer.ID},
+		UpdateProfileInput{Telepon: &teleponBaru})
+	if err != nil || updated.Telepon == nil || *updated.Telepon != "6281234567899" {
+		t.Fatalf("ganti telepon setelah linking: %v %+v", err, updated)
 	}
 	// Login Google berikutnya langsung ketemu via subject.
 	again, err := svc.GoogleLogin(ctx, "code", "https://app.example/callback")

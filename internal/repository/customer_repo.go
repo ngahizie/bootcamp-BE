@@ -89,14 +89,19 @@ func (r *CustomerRepository) findOne(ctx context.Context, where string, arg any)
 	return customer, err
 }
 
-// LinkGoogle menautkan subject Google terverifikasi ke akun existing dan
-// menghitung ulang needs_profile_completion dari kelengkapan telepon/kota.
+// LinkGoogle menautkan subject Google terverifikasi ke akun existing,
+// menginvalidasi password lokal lama (password_hash=NULL, provider='google')
+// agar pendaftar lokal tak terverifikasi (squatting) tidak bisa login lagi
+// dengan password-nya, dan menghitung ulang needs_profile_completion dari
+// kelengkapan telepon/kota.
 // Hanya menautkan bila belum tertaut atau tertaut ke subject yang sama;
 // tabrakan unik subject lain menjadi ErrConflict.
 func (r *CustomerRepository) LinkGoogle(ctx context.Context, id, sub string) (domain.Customer, error) {
 	linked, err := scanCustomer(r.pool.QueryRow(ctx, `
 		UPDATE customers
 		SET google_sub = $2,
+		    password_hash = NULL,
+		    provider = 'google',
 		    needs_profile_completion = (telepon IS NULL OR kota = ''),
 		    updated_at = NOW()
 		WHERE id = $1 AND (google_sub IS NULL OR google_sub = $2)

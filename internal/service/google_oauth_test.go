@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func TestGoogleOAuthExchangeValidatesTokenInfo(t *testing.T) {
@@ -74,6 +75,10 @@ func TestNormalizeGoogleName(t *testing.T) {
 	long := strings.Repeat("a", 200)
 	if got := normalizeGoogleName(long, "budi@example.com"); len([]rune(got)) != 120 {
 		t.Fatalf("nama panjang: %d rune", len([]rune(got)))
+	}
+	edge := "a" + strings.Repeat(" ", 200) + strings.Repeat("b", 200)
+	if got := normalizeGoogleName(edge, "budi@example.com"); utf8.RuneCountInString(got) < 2 || utf8.RuneCountInString(got) > 120 {
+		t.Fatalf("edge spasi panjang: %q (%d rune)", got, utf8.RuneCountInString(got))
 	}
 	if got := normalizeGoogleName("  Budi  ", "budi@example.com"); got != "Budi" {
 		t.Fatalf("trim: %q", got)
