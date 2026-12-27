@@ -2,9 +2,13 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strings"
 	"testing"
 	"time"
 )
@@ -20,6 +24,12 @@ func TestGoogleOAuthExchangeValidatesTokenInfo(t *testing.T) {
 		fmt.Fprint(w, `{"id_token":"id-token-uji"}`)
 	})
 	mux.HandleFunc("/tokeninfo", func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		if r.Method != http.MethodPost || r.Form.Get("id_token") != "id-token-uji" ||
+			strings.Contains(r.URL.RawQuery, "id-token-uji") {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
 		fmt.Fprintf(w, `{"iss":"https://accounts.google.com","aud":"client-uji","sub":"sub-1",`+
 			`"email":"Budi@Example.com","email_verified":"true","name":"Budi","exp":"%d"}`,
 			time.Now().Add(time.Hour).Unix())
@@ -52,4 +62,40 @@ func TestGoogleOAuthRejectsWrongAudience(t *testing.T) {
 	if err == nil {
 		t.Fatal("aud salah diterima")
 	}
+}
+
+func TestNormalizeGoogleName(t *testing.T) {
+	if got := normalizeGoogleName("B", "budi.santoso@example.com"); got != "budi santoso" {
+		t.Fatalf("nama 1 char: %q", got)
+	}
+	if got := normalizeGoogleName("", "x@example.com"); got != "Pelanggan" {
+		t.Fatalf("nama kosong: %q", got)
+	}
+	long := strings.Repeat("a", 200)
+	if got := normalizeGoogleName(long, "budi@example.com"); len([]rune(got)) != 120 {
+		t.Fatalf("nama panjang: %d rune", len([]rune(got)))
+	}
+	if got := normalizeGoogleName("  Budi  ", "budi@example.com"); got != "Budi" {
+		t.Fatalf("trim: %q", got)
+	}
+}
+
+type failingTransport struct{}
+
+func (failingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return nil, &url.Error{Op: "Post", URL: req.URL.String(), Err: errors.New("connection refused")}
+}
+
+func TestGoogleOAuthErrorDoesNotLeakToken(t *testing.T) {
+	client := NewGoogleOAuthClient("client-uji", "secret-uji")
+	client.httpClient = &http.Client{Transport: failingTransport{}}
+	client.tokenURL = "https://oauth2.googleapis.com/token"
+	_, err := client.Exchange(context.Background(), "code-rahasia", "https://app.example/callback")
+	if err == nil {
+		t.Fatal("harus error")
+	}
+	if strings.Contains(err.Error(), "oauth2.googleapis.com") || strings.Contains(err.Error(), "code-rahasia") {
+		t.Fatalf("error membocorkan URL/token: %v", err)
+	}
+	_ = io.EOF
 }

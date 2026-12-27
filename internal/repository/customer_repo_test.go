@@ -15,7 +15,7 @@ import (
 	"github.com/ngahizie/bootcamp-be/internal/service"
 )
 
-// TestCustomerRepository_Integration menjalankan migrasi 000001+000002 dan
+// TestCustomerRepository_Integration menjalankan migrasi 000001+000003 dan
 // alur register/login/update pelanggan terhadap PostgreSQL nyata di schema
 // sementara. Skip jelas bila TEST_DATABASE_URL tidak diset.
 func TestCustomerRepository_Integration(t *testing.T) {
@@ -41,7 +41,7 @@ func TestCustomerRepository_Integration(t *testing.T) {
 	defer func() { _, _ = pool.Exec(context.Background(), "DROP SCHEMA "+schema+" CASCADE") }()
 	for _, file := range []string{
 		"../../migrations/000001_init_schema.up.sql",
-		"../../migrations/000002_customers.up.sql",
+		"../../migrations/000003_customers.up.sql",
 	} {
 		migration, err := os.ReadFile(file)
 		if err != nil {

@@ -53,6 +53,21 @@ func (f *fakeCustomerStore) FindByGoogleSub(_ context.Context, sub string) (doma
 func (f *fakeCustomerStore) FindByID(_ context.Context, id string) (domain.Customer, error) {
 	return f.find(func(c domain.Customer) bool { return c.ID == id })
 }
+func (f *fakeCustomerStore) LinkGoogle(_ context.Context, id, sub string) (domain.Customer, error) {
+	c, ok := f.byID[id]
+	if !ok || (c.GoogleSub != nil && *c.GoogleSub != sub) {
+		return domain.Customer{}, domain.ErrConflict
+	}
+	for _, existing := range f.byID {
+		if existing.ID != id && existing.GoogleSub != nil && *existing.GoogleSub == sub {
+			return domain.Customer{}, domain.ErrConflict
+		}
+	}
+	c.GoogleSub = &sub
+	c.NeedsProfileCompletion = c.Telepon == nil || c.Kota == ""
+	f.byID[id] = c
+	return c, nil
+}
 func (f *fakeCustomerStore) UpdateProfile(_ context.Context, c domain.Customer) (domain.Customer, error) {
 	for _, existing := range f.byID {
 		if existing.ID == c.ID {
@@ -201,5 +216,93 @@ func TestCustomerTokenRejectsAdminToken(t *testing.T) {
 	}
 	if _, err := adminSvc.VerifyToken(result.Token); err == nil {
 		t.Fatal("token pelanggan diterima sebagai token admin")
+	}
+}
+
+func TestCustomerGoogleLinksLocalAccount(t *testing.T) {
+	ctx := context.Background()
+	store := newFakeCustomerStore()
+	local := newCustomerService(t, store, nil)
+	// Penyerang/pendaftar lokal memakai email korban lebih dulu.
+	registered, err := local.Register(ctx, RegisterInput{
+		Nama: "Bukan Budi", Email: "budi@example.com",
+		Telepon: "081234567891", Kota: "Bandung", Password: "password-penyerang",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Pemilik email asli masuk Google (email terverifikasi): tertaut,
+	// bukan 409 permanen, dan profil lengkap -> needs_profile_completion false.
+	svc := newCustomerService(t, store, fakeGoogle{profile: GoogleProfile{
+		Sub: "google-sub-budi", Email: "budi@example.com", Nama: "Budi Asli",
+	}})
+	result, err := svc.GoogleLogin(ctx, "code", "https://app.example/callback")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.IsNew || result.Customer.ID != registered.Customer.ID || result.Customer.NeedsProfileCompletion {
+		t.Fatalf("linking: %+v", result.Customer)
+	}
+	// Login Google berikutnya langsung ketemu via subject.
+	again, err := svc.GoogleLogin(ctx, "code", "https://app.example/callback")
+	if err != nil || again.Customer.ID != registered.Customer.ID {
+		t.Fatalf("google after link: %v %+v", err, again.Customer)
+	}
+	// Subject Google lain dengan email sama ditolak konflik.
+	other := newCustomerService(t, store, fakeGoogle{profile: GoogleProfile{
+		Sub: "google-sub-lain", Email: "budi@example.com", Nama: "Orang Lain",
+	}})
+	// FindByGoogleSub tidak ketemu, FindByEmail ketemu tapi sudah tertaut
+	// ke subject berbeda.
+	if _, err := other.GoogleLogin(ctx, "code", "https://app.example/callback"); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("subject lain: err = %v", err)
+	}
+}
+
+func TestCustomerUpdateProfileReauth(t *testing.T) {
+	ctx := context.Background()
+	svc := newCustomerService(t, newFakeCustomerStore(), nil)
+	registered, err := svc.Register(ctx, RegisterInput{
+		Nama: "Sari", Email: "sari@example.com", Telepon: "081234567892",
+		Kota: "Bogor", Password: "password-kuat",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := CustomerIdentity{CustomerID: registered.Customer.ID}
+	newEmail := "sari-baru@example.com"
+	// Ganti email tanpa / dengan password salah ditolak.
+	for _, pw := range []string{"", "password-salah"} {
+		if _, err := svc.UpdateProfile(ctx, id, UpdateProfileInput{
+			Email: &newEmail, CurrentPassword: pw,
+		}); !errors.Is(err, domain.ErrInvalidCredentials) {
+			t.Fatalf("reauth pw %q: err = %v", pw, err)
+		}
+	}
+	// Password benar lulus.
+	updated, err := svc.UpdateProfile(ctx, id, UpdateProfileInput{
+		Email: &newEmail, CurrentPassword: "password-kuat",
+	})
+	if err != nil || updated.Email != newEmail {
+		t.Fatalf("reauth ok: %v %+v", err, updated)
+	}
+	// Ganti nama/kota saja tidak butuh password.
+	kota := "Depok"
+	if _, err := svc.UpdateProfile(ctx, id, UpdateProfileInput{Kota: &kota}); err != nil {
+		t.Fatalf("non-identifier update: %v", err)
+	}
+	// Email akun tertaut Google tidak bisa diganti.
+	googleSvc := newCustomerService(t, newFakeCustomerStore(), fakeGoogle{profile: GoogleProfile{
+		Sub: "sub-g", Email: "g@example.com", Nama: "Gita",
+	}})
+	g, err := googleSvc.GoogleLogin(ctx, "code", "https://app.example/callback")
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherEmail := "lain@example.com"
+	var validation *domain.ValidationError
+	if _, err := googleSvc.UpdateProfile(ctx, CustomerIdentity{CustomerID: g.Customer.ID},
+		UpdateProfileInput{Email: &otherEmail}); !errors.As(err, &validation) {
+		t.Fatalf("google email change: err = %v", err)
 	}
 }

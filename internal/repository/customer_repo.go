@@ -89,6 +89,27 @@ func (r *CustomerRepository) findOne(ctx context.Context, where string, arg any)
 	return customer, err
 }
 
+// LinkGoogle menautkan subject Google terverifikasi ke akun existing dan
+// menghitung ulang needs_profile_completion dari kelengkapan telepon/kota.
+// Hanya menautkan bila belum tertaut atau tertaut ke subject yang sama;
+// tabrakan unik subject lain menjadi ErrConflict.
+func (r *CustomerRepository) LinkGoogle(ctx context.Context, id, sub string) (domain.Customer, error) {
+	linked, err := scanCustomer(r.pool.QueryRow(ctx, `
+		UPDATE customers
+		SET google_sub = $2,
+		    needs_profile_completion = (telepon IS NULL OR kota = ''),
+		    updated_at = NOW()
+		WHERE id = $1 AND (google_sub IS NULL OR google_sub = $2)
+		RETURNING `+customerColumns, id, sub))
+	if errors.Is(err, domain.ErrNotFound) {
+		return domain.Customer{}, domain.ErrConflict
+	}
+	if err != nil {
+		return domain.Customer{}, mapCustomerWriteError(fmt.Errorf("link google customer: %w", err))
+	}
+	return linked, nil
+}
+
 // UpdateProfile memperbarui field profil yang boleh diubah pelanggan.
 func (r *CustomerRepository) UpdateProfile(ctx context.Context, c domain.Customer) (domain.Customer, error) {
 	updated, err := scanCustomer(r.pool.QueryRow(ctx, `

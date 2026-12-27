@@ -385,12 +385,15 @@ sebagai token admin, begitu pula sebaliknya. Token tidak pernah ada di body.
 - `POST /api/v1/public/customers/google` — `{code, redirect_uri}`; code ditukar
   ke Google, `id_token` divalidasi (iss/aud/exp/email_verified). Pelanggan baru
   `201` dengan `needs_profile_completion=true`. Bila `GOOGLE_CLIENT_ID/SECRET`
-  belum dikonfigurasi → `503 SERVICE_UNAVAILABLE`. Email yang sudah terdaftar
-  sebagai akun lokal → `409` (tidak ditautkan diam-diam).
+  belum dikonfigurasi → `503 SERVICE_UNAVAILABLE`. Email Google terverifikasi
+  yang sama dengan akun lokal **ditautkan** ke akun itu (jalur pemulihan
+  squatting; lihat security.md §6.5), bukan `409`.
 - `GET /api/v1/public/customers/me` — profil dari cookie sesi.
-- `PATCH /api/v1/public/customers/me` — `{nama?, email?, telepon?, kota?}`;
-  `needs_profile_completion` menjadi `false` bila telepon+kota terisi.
-  Konflik email/telepon → `409 CONFLICT`.
+- `PATCH /api/v1/public/customers/me` — `{nama?, email?, telepon?, kota?,
+  current_password?}`; `needs_profile_completion` menjadi `false` bila
+  telepon+kota terisi. Ganti email/telepon pada akun berpassword wajib
+  `current_password` benar (salah/kosong → `401`). Email akun Google
+  tidak dapat diubah (`400`). Konflik email/telepon → `409 CONFLICT`.
 - `POST /api/v1/public/customers/logout` — meng-expire cookie.
 - `GET /api/v1/public/customers/bookings?limit=&offset=` — riwayat reservasi
   pelanggan login (issue #28), terurut `waktu_mulai` terbaru. `limit`

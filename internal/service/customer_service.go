@@ -32,6 +32,7 @@ type CustomerStore interface {
 	FindByTelepon(ctx context.Context, telepon string) (domain.Customer, error)
 	FindByGoogleSub(ctx context.Context, sub string) (domain.Customer, error)
 	FindByID(ctx context.Context, id string) (domain.Customer, error)
+	LinkGoogle(ctx context.Context, id, sub string) (domain.Customer, error)
 	UpdateProfile(ctx context.Context, c domain.Customer) (domain.Customer, error)
 }
 
@@ -68,6 +69,9 @@ type UpdateProfileInput struct {
 	Email   *string
 	Telepon *string
 	Kota    *string
+	// CurrentPassword wajib bila email/telepon berubah pada akun yang
+	// punya password (re-auth, mencegah cookie curian mengunci pemilik).
+	CurrentPassword string
 }
 
 type customerClaims struct {
@@ -234,10 +238,14 @@ func (s *CustomerService) GoogleLogin(ctx context.Context, code, redirectURI str
 	if !errors.Is(err, domain.ErrNotFound) {
 		return CustomerLoginResult{}, err
 	}
-	// Email sama dengan akun lokal: jangan tautkan diam-diam (risiko
-	// account-linking tanpa bukti kepemilikan password); minta login lokal.
-	if _, err := s.store.FindByEmail(ctx, profile.Email); err == nil {
-		return CustomerLoginResult{}, domain.ErrConflict
+	// Email Google terverifikasi (email_verified=true divalidasi di
+	// Exchange) adalah bukti kepemilikan yang lebih kuat daripada register
+	// lokal tanpa verifikasi. Bila email sama dengan akun lokal, akun
+	// DITAUTKAN ke Google ini: pemilik email asli yang jadi korban
+	// squatting register bisa masuk lewat Google, bukan terkunci 409
+	// permanen. Akun lokal tetap bisa login password seperti biasa.
+	if existing, err := s.store.FindByEmail(ctx, profile.Email); err == nil {
+		return s.linkGoogle(ctx, existing, profile.Sub)
 	} else if !errors.Is(err, domain.ErrNotFound) {
 		return CustomerLoginResult{}, err
 	}
@@ -246,10 +254,33 @@ func (s *CustomerService) GoogleLogin(ctx context.Context, code, redirectURI str
 		Nama: profile.Nama, Email: profile.Email, Provider: "google",
 		GoogleSub: &sub, NeedsProfileCompletion: true,
 	})
+	if errors.Is(err, domain.ErrConflict) {
+		// Race login Google pertama / register bersamaan: baca ulang
+		// pemenangnya lalu tautkan/masuk sebagai akun itu.
+		if winner, findErr := s.store.FindByGoogleSub(ctx, profile.Sub); findErr == nil {
+			return s.issue(winner, false)
+		}
+		if winner, findErr := s.store.FindByEmail(ctx, profile.Email); findErr == nil {
+			return s.linkGoogle(ctx, winner, profile.Sub)
+		}
+	}
 	if err != nil {
 		return CustomerLoginResult{}, err
 	}
 	return s.issue(created, true)
+}
+
+// linkGoogle menautkan akun existing ke subject Google terverifikasi.
+// Akun yang sudah tertaut ke subject lain ditolak konflik.
+func (s *CustomerService) linkGoogle(ctx context.Context, existing domain.Customer, sub string) (CustomerLoginResult, error) {
+	if existing.GoogleSub != nil && *existing.GoogleSub != sub {
+		return CustomerLoginResult{}, domain.ErrConflict
+	}
+	linked, err := s.store.LinkGoogle(ctx, existing.ID, sub)
+	if err != nil {
+		return CustomerLoginResult{}, err
+	}
+	return s.issue(linked, false)
 }
 
 // Me mengambil profil pelanggan dari identitas JWT terverifikasi.
@@ -263,45 +294,79 @@ func (s *CustomerService) Me(ctx context.Context, identity CustomerIdentity) (do
 
 // UpdateProfile menerapkan PATCH /me. needs_profile_completion menjadi
 // false hanya bila telepon dan kota sama-sama terisi setelah update.
+//
+// Ganti email/telepon adalah perubahan identifier login, jadi:
+//   - akun berpassword wajib membuktikan current_password (re-auth),
+//     agar cookie yang dicuri tidak bisa mengunci pemilik akun;
+//   - email akun tertaut Google tidak bisa diganti di sini (terikat
+//     identitas Google terverifikasi; ganti lewat akun Google-nya);
+//   - telepon akun Google-only boleh diganti dengan sesi saja karena
+//     tidak ada password untuk re-auth dan telepon bukan bukti
+//     kepemilikan terverifikasi di sistem ini (residual risk tercatat
+//     di docs/security.md).
 func (s *CustomerService) UpdateProfile(ctx context.Context, identity CustomerIdentity, in UpdateProfileInput) (domain.Customer, error) {
 	current, err := s.store.FindByID(ctx, identity.CustomerID)
 	if err != nil {
 		return domain.Customer{}, err
 	}
 	details := map[string]string{}
+	updated := current
 	if in.Nama != nil {
-		current.Nama = strings.TrimSpace(*in.Nama)
+		updated.Nama = strings.TrimSpace(*in.Nama)
 	}
 	if in.Kota != nil {
-		current.Kota = strings.TrimSpace(*in.Kota)
+		updated.Kota = strings.TrimSpace(*in.Kota)
 	}
-	validateNamaKota(current.Nama, current.Kota, details)
+	validateNamaKota(updated.Nama, updated.Kota, details)
+	emailChanged := false
 	if in.Email != nil {
 		email, ok := normalizeEmail(*in.Email)
 		if !ok {
 			details["email"] = "format email tidak valid"
-		} else {
-			current.Email = email
+		} else if email != current.Email {
+			emailChanged = true
+			updated.Email = email
 		}
 	}
+	teleponChanged := false
 	if in.Telepon != nil {
 		if strings.TrimSpace(*in.Telepon) == "" {
-			current.Telepon = nil
+			if current.Telepon != nil {
+				teleponChanged = true
+			}
+			updated.Telepon = nil
 		} else if normalized, err := phone.NormalizeWhatsApp(*in.Telepon); err != nil {
 			details["telepon"] = "nomor telepon tidak valid; gunakan nomor Indonesia 08xx atau 628xx"
 		} else {
-			current.Telepon = &normalized
+			if current.Telepon == nil || *current.Telepon != normalized {
+				teleponChanged = true
+			}
+			updated.Telepon = &normalized
 		}
 	}
 	if len(details) > 0 {
 		return domain.Customer{}, &domain.ValidationError{Details: details}
 	}
-	current.NeedsProfileCompletion = current.Telepon == nil || current.Kota == ""
-	updated, err := s.store.UpdateProfile(ctx, current)
+	if emailChanged && current.GoogleSub != nil {
+		return domain.Customer{}, &domain.ValidationError{Details: map[string]string{
+			"email": "email akun Google tidak dapat diubah",
+		}}
+	}
+	if (emailChanged || teleponChanged) && current.PasswordHash != nil {
+		ok, err := VerifyPassword(in.CurrentPassword, *current.PasswordHash)
+		if err != nil && !errors.Is(err, ErrPasswordTooLong) {
+			return domain.Customer{}, fmt.Errorf("verify current password: %w", err)
+		}
+		if !ok {
+			return domain.Customer{}, domain.ErrInvalidCredentials
+		}
+	}
+	updated.NeedsProfileCompletion = updated.Telepon == nil || updated.Kota == ""
+	saved, err := s.store.UpdateProfile(ctx, updated)
 	if err != nil {
 		return domain.Customer{}, err
 	}
-	return sanitizeCustomer(updated), nil
+	return sanitizeCustomer(saved), nil
 }
 
 func sanitizeCustomer(c domain.Customer) domain.Customer {

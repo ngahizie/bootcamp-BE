@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // GoogleProfile adalah identitas terverifikasi dari Google.
@@ -99,11 +100,15 @@ func (c *GoogleOAuthClient) Exchange(ctx context.Context, code, redirectURI stri
 		return GoogleProfile{}, ErrGoogleAuthFailed
 	}
 
-	infoReq, err := http.NewRequestWithContext(ctx, http.MethodGet,
-		c.tokenInfoURL+"?id_token="+url.QueryEscape(tokenResp.IDToken), nil)
+	// id_token dikirim di body POST, bukan query string: URL beserta
+	// token tidak boleh muncul di log/error (security.md §7).
+	infoForm := url.Values{"id_token": {tokenResp.IDToken}}
+	infoReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.tokenInfoURL,
+		strings.NewReader(infoForm.Encode()))
 	if err != nil {
 		return GoogleProfile{}, err
 	}
+	infoReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	var info googleTokenInfo
 	if err := c.doJSON(infoReq, &info); err != nil {
 		return GoogleProfile{}, err
@@ -111,11 +116,11 @@ func (c *GoogleOAuthClient) Exchange(ctx context.Context, code, redirectURI stri
 	if err := c.validateTokenInfo(info); err != nil {
 		return GoogleProfile{}, err
 	}
-	nama := strings.TrimSpace(info.Name)
-	if nama == "" {
-		nama = strings.Split(info.Email, "@")[0]
-	}
-	return GoogleProfile{Sub: info.Sub, Email: strings.ToLower(info.Email), Nama: nama}, nil
+	return GoogleProfile{
+		Sub:   info.Sub,
+		Email: strings.ToLower(info.Email),
+		Nama:  normalizeGoogleName(info.Name, info.Email),
+	}, nil
 }
 
 func (c *GoogleOAuthClient) validateTokenInfo(info googleTokenInfo) error {
@@ -141,7 +146,19 @@ func (c *GoogleOAuthClient) validateTokenInfo(info googleTokenInfo) error {
 func (c *GoogleOAuthClient) doJSON(req *http.Request, dst any) error {
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("google oauth request: %w", err)
+		// *url.Error membawa URL lengkap; jangan bungkus apa adanya agar
+		// kredensial tidak ikut tercatat di log pemanggil.
+		// http.Client membungkus lagi error transport sebagai *url.Error
+		// berlapis; kupas sampai error terdalam tanpa URL.
+		inner := err
+		var urlErr *url.Error
+		for errors.As(inner, &urlErr) {
+			inner = urlErr.Err
+		}
+		if inner != err {
+			return fmt.Errorf("google oauth request: %w", inner)
+		}
+		return errors.New("google oauth request failed")
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
@@ -159,4 +176,24 @@ func (c *GoogleOAuthClient) doJSON(req *http.Request, dst any) error {
 		return fmt.Errorf("decode google oauth response: %w", err)
 	}
 	return nil
+}
+
+// normalizeGoogleName memastikan nama dari Google selalu lolos constraint
+// nama 2-120 karakter: trim, potong 120 rune, dan nama terlalu pendek
+// diganti turunan bagian lokal email atau "Pelanggan". Tanpa ini pengguna
+// bernama 1 karakter / >120 karakter gagal login Google permanen (500).
+func normalizeGoogleName(name, email string) string {
+	nama := strings.TrimSpace(name)
+	if utf8.RuneCountInString(nama) < 2 {
+		local := strings.Split(email, "@")[0]
+		local = strings.NewReplacer(".", " ", "_", " ", "-", " ", "+", " ").Replace(local)
+		nama = strings.TrimSpace(local)
+	}
+	if utf8.RuneCountInString(nama) < 2 {
+		nama = "Pelanggan"
+	}
+	if utf8.RuneCountInString(nama) > 120 {
+		nama = strings.TrimSpace(string([]rune(nama)[:120]))
+	}
+	return nama
 }

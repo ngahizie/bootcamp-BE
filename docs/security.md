@@ -130,10 +130,35 @@ Referensi standar terbaru yang dirujuk (dicek 23 Desember 2026):
 - Graceful shutdown dengan `signal.NotifyContext` + `Shutdown` timeout + tutup pool DB.
 - Timeout query DB dari context request (`context.WithTimeout` wajar) agar request tidak menggantung.
 
+### 6.5 Auth Pelanggan & Account Linking (Issue #33)
+
+- Register lokal **tidak** memverifikasi kepemilikan email/telepon, jadi
+  register saja bukan bukti kepemilikan. Email Google dengan
+  `email_verified=true` adalah bukti kepemilikan yang lebih kuat: login
+  Google dengan email yang sama dengan akun lokal **menautkan** akun itu
+  ke subject Google (bukan 409 permanen). Ini jalur pemulihan korban
+  squatting email — pemilik email asli selalu bisa masuk lewat Google.
+  Akun lokal tetap bisa login password; subject Google lain dengan email
+  sama ditolak konflik.
+- Residual risk telepon: nomor telepon bisa di-squatting lewat register
+  karena belum ada verifikasi OTP (di luar scope MVP). Mitigasi saat ini:
+  rate limit register/login per IP dan login Google tidak bergantung
+  telepon. Verifikasi OTP adalah follow-up sebelum telepon dipakai
+  sebagai bukti kepemilikan apa pun.
+- Ganti email/telepon lewat `PATCH /customers/me` wajib re-auth
+  `current_password` untuk akun berpassword. Email akun tertaut Google
+  tidak bisa diganti di API (terikat identitas Google). Telepon akun
+  Google-only boleh diganti dengan sesi saja (tidak ada password untuk
+  re-auth; residual risk cookie curian tercatat di sini).
+- `id_token` Google dikirim ke tokeninfo lewat body POST, tidak pernah
+  di query string, dan error upstream tidak membungkus URL, agar token
+  tidak bocor ke log (§7). Nama profil Google dinormalisasi ke
+  constraint nama 2-120 karakter sebelum disimpan.
+
 ## 7. Logging, Monitoring & Privasi
 
 - Structured JSON `slog`; field minimum: `time`, `level`, `msg`, `request_id`, `method`, `path`, `status`, `duration_ms`.
-- **Dilarang di log:** `Authorization`, `Cookie`, `Set-Cookie`, `password`, `password_hash`, `JWT_SECRET`, DSN database berisi password, nomor WA penuh, nama pelanggan penuh (jika tidak perlu), catatan pelanggan, token/JWT.
+- **Dilarang di log:** `Authorization`, `Cookie`, `Set-Cookie`, `password`, `password_hash`, `JWT_SECRET`, DSN database berisi password, nomor WA penuh, nama pelanggan penuh (jika tidak perlu), catatan pelanggan, token/JWT, `id_token`, `client_secret`, authorization code.
 - Event yang wajib dicatat (dengan ID, tanpa PII):
   - login sukses/gagal (email di-hash atau user_id bila ada; jangan log password),
   - akses admin ditolak (401/403/404 cross-tenant), rate limit kena,

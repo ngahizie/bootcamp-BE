@@ -73,10 +73,11 @@ type googleLoginRequest struct {
 }
 
 type updateProfileRequest struct {
-	Nama    *string `json:"nama"`
-	Email   *string `json:"email"`
-	Telepon *string `json:"telepon"`
-	Kota    *string `json:"kota"`
+	Nama            *string `json:"nama"`
+	Email           *string `json:"email"`
+	Telepon         *string `json:"telepon"`
+	Kota            *string `json:"kota"`
+	CurrentPassword string  `json:"current_password"`
 }
 
 func (h *CustomerHandler) writeSession(w http.ResponseWriter, status int, result service.CustomerLoginResult) {
@@ -197,9 +198,14 @@ func (h *CustomerHandler) UpdateMe(w http.ResponseWriter, r *http.Request) {
 	}
 	customer, err := h.customers.UpdateProfile(r.Context(), identity, service.UpdateProfileInput{
 		Nama: req.Nama, Email: req.Email, Telepon: req.Telepon, Kota: req.Kota,
+		CurrentPassword: req.CurrentPassword,
 	})
 	if errors.Is(err, domain.ErrNotFound) {
 		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "Sesi tidak valid atau sudah berakhir", nil)
+		return
+	}
+	if errors.Is(err, domain.ErrInvalidCredentials) {
+		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "Password saat ini salah", nil)
 		return
 	}
 	if err != nil {
