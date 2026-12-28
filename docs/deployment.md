@@ -86,7 +86,7 @@ govulncheck ./...
 
 ## 6. Dockerfile (Issue #3)
 
-- Multi-stage: build stage `golang:1.25-alpine` → runtime minimal `distroless/static-debian12:nonroot`.
+- Multi-stage: build stage `golang:1.26.12-alpine` terpin patch + digest (issue #66) → runtime minimal `distroless/static-debian12:nonroot`.
 - Binary di-build dengan `CGO_ENABLED=0` bila memungkinkan; user non-root; expose port 8080.
 - **Wajib `import _ "time/tzdata"` di `cmd/api/main.go`** atau sertakan paket `tzdata` di image, agar `time.LoadLocation("Asia/Jakarta")` tidak gagal di container minimal.
 - Jangan bake `.env`/secret ke image; kirim lewat environment platform.
