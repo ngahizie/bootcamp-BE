@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"errors"
-	"strings"
 	"testing"
 
 	"github.com/ngahizie/bootcamp-be/internal/domain"
@@ -106,10 +105,14 @@ func TestCustomerRegisterLoginMeLogoutFlow(t *testing.T) {
 	ctx := context.Background()
 	svc := newCustomerService(t, newFakeCustomerStore(), nil)
 
-	result, err := svc.Register(ctx, RegisterInput{
+	if err := svc.Register(ctx, RegisterInput{
 		Nama: "Sari", Email: "SARI@Example.com", Telepon: "0812-3456-7890",
 		Kota: "Cianjur", Password: "password-kuat",
-	})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Register tidak auto-login (anti-enumerasi #63); sesi dari login.
+	result, err := svc.Login(ctx, "sari@example.com", "password-kuat")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,20 +146,85 @@ func TestCustomerRegisterLoginMeLogoutFlow(t *testing.T) {
 	}
 }
 
-func TestCustomerRegisterValidationAndConflict(t *testing.T) {
+// TestCustomerRegisterAntiEnumeration adalah regresi issue #63
+// (pentest P15-08): pendaftaran baru, email terdaftar, telepon
+// terdaftar, dan keduanya terdaftar semuanya selesai tanpa error yang
+// bisa dibedakan, akun existing tidak berubah, dan tidak ada akun baru
+// tercipta dari percobaan duplikat. Validasi format tetap eksplisit.
+func TestCustomerRegisterAntiEnumeration(t *testing.T) {
 	ctx := context.Background()
-	svc := newCustomerService(t, newFakeCustomerStore(), nil)
-	if _, err := svc.Register(ctx, RegisterInput{
-		Nama: "S", Email: "bukan-email", Password: "pendek",
-	}); err == nil || !strings.Contains(err.Error(), "validation") {
+	store := newFakeCustomerStore()
+	svc := newCustomerService(t, store, nil)
+
+	// Format salah tetap jelas per field, termasuk telepon & password.
+	err := svc.Register(ctx, RegisterInput{
+		Nama: "S", Email: "bukan-email", Telepon: "12345", Password: "pendek",
+	})
+	var validation *domain.ValidationError
+	if !errors.As(err, &validation) {
 		t.Fatalf("validasi: err = %v", err)
 	}
-	in := RegisterInput{Nama: "Sari", Email: "sari@example.com", Password: "password-kuat"}
-	if _, err := svc.Register(ctx, in); err != nil {
+	for _, field := range []string{"nama", "email", "telepon", "password"} {
+		if validation.Details[field] == "" {
+			t.Fatalf("detail validasi %q kosong: %+v", field, validation.Details)
+		}
+	}
+	if len(store.byID) != 0 {
+		t.Fatalf("input invalid tidak boleh membuat akun: %d", len(store.byID))
+	}
+
+	// Data baru: terdaftar dan bisa login email/telepon.
+	if err := svc.Register(ctx, RegisterInput{
+		Nama: "Sari", Email: "sari@example.com", Telepon: "081234567890",
+		Kota: "Cianjur", Password: "password-kuat",
+	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Register(ctx, in); !errors.Is(err, domain.ErrConflict) {
-		t.Fatalf("duplikat email: err = %v", err)
+
+	// Semua varian duplikat tidak terbedakan dari pendaftaran baru.
+	duplicates := []RegisterInput{
+		// Email terdaftar, telepon baru.
+		{Nama: "Penyusup", Email: "SARI@example.com", Telepon: "081200000001",
+			Kota: "Jakarta", Password: "password-penyusup"},
+		// Telepon terdaftar (format +62), email baru.
+		{Nama: "Penyusup", Email: "baru@example.com", Telepon: "+6281234567890",
+			Kota: "Jakarta", Password: "password-penyusup"},
+		// Email dan telepon keduanya terdaftar.
+		{Nama: "Penyusup", Email: "sari@example.com", Telepon: "6281234567890",
+			Kota: "Jakarta", Password: "password-penyusup"},
+	}
+	for i, in := range duplicates {
+		if err := svc.Register(ctx, in); err != nil {
+			t.Fatalf("duplikat %d harus generik tanpa error: %v", i, err)
+		}
+	}
+	if len(store.byID) != 1 {
+		t.Fatalf("duplikat tidak boleh membuat akun: %d akun", len(store.byID))
+	}
+
+	// Akun existing tidak ditimpa percobaan duplikat: password & profil
+	// lama tetap berlaku, kredensial penyusup tidak bisa dipakai.
+	owner, err := svc.Login(ctx, "sari@example.com", "password-kuat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if owner.Customer.Nama != "Sari" || owner.Customer.Kota != "Cianjur" {
+		t.Fatalf("profil existing berubah: %+v", owner.Customer)
+	}
+	for _, identifier := range []string{"sari@example.com", "081234567890", "baru@example.com", "081200000001"} {
+		if _, err := svc.Login(ctx, identifier, "password-penyusup"); !errors.Is(err, domain.ErrInvalidCredentials) {
+			t.Fatalf("login penyusup %s: err = %v", identifier, err)
+		}
+	}
+
+	// Validasi format tetap menang atas duplikat: email terdaftar tapi
+	// format telepon salah -> 400 validasi, bukan bocoran keberadaan.
+	err = svc.Register(ctx, RegisterInput{
+		Nama: "Sari", Email: "sari@example.com", Telepon: "bukan-nomor",
+		Password: "password-kuat",
+	})
+	if !errors.As(err, &validation) || validation.Details["telepon"] == "" {
+		t.Fatalf("duplikat+format salah: err = %v", err)
 	}
 }
 
@@ -210,9 +278,12 @@ func TestCustomerTokenRejectsAdminToken(t *testing.T) {
 		t.Fatal("token admin diterima sebagai token pelanggan")
 	}
 	// Sebaliknya token pelanggan ditolak verifikasi admin (tidak ada bid).
-	result, err := svc.Register(context.Background(), RegisterInput{
+	if err := svc.Register(context.Background(), RegisterInput{
 		Nama: "Sari", Email: "sari@example.com", Password: "password-kuat",
-	})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	result, err := svc.Login(context.Background(), "sari@example.com", "password-kuat")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,10 +297,13 @@ func TestCustomerGoogleLinksLocalAccount(t *testing.T) {
 	store := newFakeCustomerStore()
 	local := newCustomerService(t, store, nil)
 	// Penyerang/pendaftar lokal memakai email korban lebih dulu.
-	registered, err := local.Register(ctx, RegisterInput{
+	if err := local.Register(ctx, RegisterInput{
 		Nama: "Bukan Budi", Email: "budi@example.com",
 		Telepon: "081234567891", Kota: "Bandung", Password: "password-penyerang",
-	})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	registered, err := local.Login(ctx, "budi@example.com", "password-penyerang")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -280,10 +354,13 @@ func TestCustomerGoogleLinksLocalAccount(t *testing.T) {
 func TestCustomerUpdateProfileReauth(t *testing.T) {
 	ctx := context.Background()
 	svc := newCustomerService(t, newFakeCustomerStore(), nil)
-	registered, err := svc.Register(ctx, RegisterInput{
+	if err := svc.Register(ctx, RegisterInput{
 		Nama: "Sari", Email: "sari@example.com", Telepon: "081234567892",
 		Kota: "Bogor", Password: "password-kuat",
-	})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	registered, err := svc.Login(ctx, "sari@example.com", "password-kuat")
 	if err != nil {
 		t.Fatal(err)
 	}

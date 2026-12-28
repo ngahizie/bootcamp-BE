@@ -70,6 +70,11 @@ Catat keputusan teknis yang mengikat di sini. Jangan diam-diam menyimpang dari k
   4. Ketiga pin (toolchain `go.mod`, govulncheck CI, base image Docker) dinaikkan bersamaan saat ada rilis patch Go baru atau temuan govulncheck, dalam satu PR agar tidak drift.
 - **Alasan:** hasil govulncheck bergantung patch level stdlib (Go 1.27.2 melaporkan 6 kerentanan terjangkau, Go 1.26.12 bersih); tanpa pin eksplisit, runtime produksi bisa diam-diam memakai patch rentan.
 - **Konsekuensi/batas:** pin digest Docker harus diperbarui manual; toolchain yang lebih baru dari dukungan Vercel akan menggagalkan preview deployment — itu sinyal untuk menahan kenaikan sampai Vercel mendukungnya.
+### ADR-011 — Register Pelanggan Anti-Enumerasi: 202 Generik, Tanpa Auto-Login
+- **Status:** Diimplementasikan untuk issue #63 (pentest P15-08); berlaku setelah PR-nya merge dan FE menyesuaikan alur register → login. Merge PR adalah persetujuan keputusan ini oleh reviewer/pemilik.
+- **Keputusan:** `POST /public/customers/register` selalu membalas `202 {message}` generik yang identik untuk akun baru maupun email/telepon terdaftar, tanpa cookie sesi/objek customer. Hash Argon2id dibayar sebelum insert di kedua jalur. Validasi format tetap `400` per field. Rate limit register 5/menit/IP (§6.1 `security.md`) tidak berubah.
+- **Alasan:** `201`+sesi untuk akun baru vs `409` untuk duplikat membocorkan keberadaan identifier (menguji satu email/telepon cukup). Tanpa infrastruktur verifikasi email/OTP, satu-satunya respons yang tidak terbedakan adalah ack generik untuk semua; sesi palsu untuk duplikat terbedakan lewat `/me` dan menyesatkan pengguna sah.
+- **Konsekuensi/trade-off:** register tidak auto-login (pengguna baru login satu langkah ekstra); pengguna yang lupa sudah terdaftar tidak diberi tahu eksplisit, diarahkan pesan generik ke login password lama/Google. **FE harus** menampilkan `message` dan mengarahkan ke login sebelum BE ini deploy. Residual: timing DB/jaringan tidak identik sempurna (biaya Argon2id disetarakan), rate limit per instance, dan `PATCH /me` terautentikasi tetap `409` konflik identifier (butuh sesi + `current_password`, di luar scope #63). Follow-up jangka panjang: verifikasi email/telepon.
 
 ## Open Decisions (Butuh Konfirmasi Pemilik Proyek)
 

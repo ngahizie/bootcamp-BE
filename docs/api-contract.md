@@ -505,8 +505,12 @@ Cookie sesi pelanggan `customer_session` (HttpOnly) terpisah dari
 sebagai token admin, begitu pula sebaliknya. Token tidak pernah ada di body.
 
 - `POST /api/v1/public/customers/register` — `{nama, email, telepon?, kota?, password}`
-  (password min 8). Sukses `201 {customer, expires_in, is_new}` + cookie.
-  Email/telepon sudah terdaftar → `409 CONFLICT` generik.
+  (password min 8). Selalu `202 {message}` generik yang sama dan **tanpa
+  cookie sesi**, baik akun baru dibuat maupun email/telepon sudah
+  terdaftar (anti-enumerasi issue #63/pentest P15-08; tidak ada lagi
+  `201`/`409` yang membedakan). Register tidak auto-login: FE
+  mengarahkan pengguna ke login, lalu `POST .../login` memasang sesi.
+  Format salah tetap `400 VALIDATION_ERROR` dengan detail per field.
 - `POST /api/v1/public/customers/login` — `{identifier, password}`; identifier
   email atau nomor telepon (`08xx`/`628xx`). Gagal selalu `401` generik.
 - `POST /api/v1/public/customers/google` — `{code, redirect_uri}`; code ditukar

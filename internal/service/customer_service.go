@@ -126,9 +126,22 @@ func validateNamaKota(nama, kota string, details map[string]string) {
 	}
 }
 
-// Register membuat akun lokal baru. Email/telepon yang sudah dipakai
-// menghasilkan ErrConflict generik (409) tanpa menyebut field-nya.
-func (s *CustomerService) Register(ctx context.Context, in RegisterInput) (CustomerLoginResult, error) {
+// Register membuat akun lokal baru bila email dan telepon belum dipakai.
+//
+// Anti-enumerasi (issue #63, pentest P15-08): email/telepon yang sudah
+// terdaftar TIDAK dibedakan dari pendaftaran baru — keduanya selesai
+// tanpa error dan tanpa sesi, sehingga handler selalu membalas respons
+// generik yang sama (202). Akun existing tidak diubah sama sekali oleh
+// percobaan duplikat (nama/password/telepon lama tetap berlaku), dan
+// pengguna baru masuk lewat endpoint login seperti pengguna lama.
+// Konsekuensi UX yang disengaja: register tidak lagi auto-login, karena
+// sesi hanya untuk akun baru adalah pembeda yang membocorkan keberadaan
+// identifier. Lihat docs/security.md §6.5 dan ADR-011.
+//
+// Validasi format tetap eksplisit (ValidationError per field): format
+// adalah properti input pengirim sendiri, bukan keberadaan akun, jadi
+// tidak membocorkan apa pun tentang data terdaftar.
+func (s *CustomerService) Register(ctx context.Context, in RegisterInput) error {
 	details := map[string]string{}
 	nama := strings.TrimSpace(in.Nama)
 	kota := strings.TrimSpace(in.Kota)
@@ -153,21 +166,28 @@ func (s *CustomerService) Register(ctx context.Context, in RegisterInput) (Custo
 		details["password"] = "password terlalu panjang"
 	}
 	if len(details) > 0 {
-		return CustomerLoginResult{}, &domain.ValidationError{Details: details}
+		return &domain.ValidationError{Details: details}
 	}
+	// Hash Argon2id selalu dibayar sebelum percobaan insert, termasuk
+	// untuk identifier duplikat, agar waktu respons pendaftaran baru dan
+	// duplikat setara (biaya dominan yang sama; jangan shortcut cek
+	// keberadaan sebelum hashing).
 	hash, err := HashPassword(in.Password)
 	if err != nil {
-		return CustomerLoginResult{}, err
+		return err
 	}
-	created, err := s.store.Create(ctx, domain.Customer{
+	_, err = s.store.Create(ctx, domain.Customer{
 		Nama: nama, Email: email, Telepon: telepon, Kota: kota,
 		PasswordHash: &hash, Provider: "local",
 		NeedsProfileCompletion: telepon == nil || kota == "",
 	})
-	if err != nil {
-		return CustomerLoginResult{}, err
+	if errors.Is(err, domain.ErrConflict) {
+		// Email dan/atau telepon sudah terdaftar: telan konfliknya agar
+		// tidak terbedakan dari pendaftaran baru. Insert yang gagal tidak
+		// mengubah akun existing.
+		return nil
 	}
-	return s.issue(created, true)
+	return err
 }
 
 // Login menerima identifier email atau nomor telepon + password.

@@ -17,6 +17,7 @@ import (
 
 type fakeCustomerService struct {
 	googleErr   error
+	registerErr error
 	bookings    []domain.CustomerBooking
 	gotIdentity service.CustomerIdentity
 	gotLimit    int
@@ -38,8 +39,8 @@ func (f *fakeCustomerService) ListBookings(_ context.Context, identity service.C
 	f.gotIdentity, f.gotLimit, f.gotOffset = identity, limit, offset
 	return f.bookings, nil
 }
-func (f fakeCustomerService) Register(context.Context, service.RegisterInput) (service.CustomerLoginResult, error) {
-	return f.result(), nil
+func (f fakeCustomerService) Register(context.Context, service.RegisterInput) error {
+	return f.registerErr
 }
 func (f fakeCustomerService) Login(context.Context, string, string) (service.CustomerLoginResult, error) {
 	return f.result(), nil
@@ -69,21 +70,52 @@ func customerRequest(method, path, body string) *http.Request {
 	return req
 }
 
-func TestCustomerRegisterSetsSessionCookie(t *testing.T) {
+// TestCustomerRegisterGenericAccepted adalah regresi HTTP issue #63:
+// register sukses membalas 202 generik tanpa cookie sesi dan tanpa data
+// customer, sehingga akun baru dan identifier terdaftar tidak terbedakan
+// dari respons ini (service menelan konflik unik; lihat tes service).
+func TestCustomerRegisterGenericAccepted(t *testing.T) {
 	rec := httptest.NewRecorder()
 	newTestCustomerHandler(&fakeCustomerService{}).Register(rec,
 		customerRequest(http.MethodPost, "/api/v1/public/customers/register",
 			`{"nama":"Sari","email":"sari@example.com","password":"password-kuat"}`))
-	if rec.Code != http.StatusCreated {
+	if rec.Code != http.StatusAccepted {
 		t.Fatalf("status = %d body %s", rec.Code, rec.Body.String())
 	}
-	cookie := rec.Header().Get("Set-Cookie")
-	if !strings.Contains(cookie, "customer_session=") || !strings.Contains(cookie, "HttpOnly") ||
-		!strings.Contains(cookie, "Secure") {
-		t.Fatalf("cookie = %s", cookie)
+	if cookie := rec.Header().Get("Set-Cookie"); cookie != "" {
+		t.Fatalf("register tidak boleh memasang cookie sesi: %s", cookie)
 	}
-	if strings.Contains(rec.Body.String(), "token-uji") {
-		t.Fatal("token bocor ke body")
+	body := rec.Body.String()
+	if !strings.Contains(body, `"success":true`) ||
+		!strings.Contains(body, registerAcceptedMessage) {
+		t.Fatalf("body generik tidak sesuai: %s", body)
+	}
+	for _, leak := range []string{"customer", "expires_in", "is_new", "sari@example.com", "token-uji"} {
+		if strings.Contains(body, leak) {
+			t.Fatalf("body register membocorkan %q: %s", leak, body)
+		}
+	}
+}
+
+// TestCustomerRegisterValidationStaysExplicit: kesalahan format tetap
+// 400 dengan detail field (bukan generik), karena format adalah properti
+// input pengirim, bukan keberadaan akun.
+func TestCustomerRegisterValidationStaysExplicit(t *testing.T) {
+	fake := &fakeCustomerService{registerErr: &domain.ValidationError{Details: map[string]string{
+		"email": "format email tidak valid", "telepon": "nomor telepon tidak valid; gunakan nomor Indonesia 08xx atau 628xx",
+	}}}
+	rec := httptest.NewRecorder()
+	newTestCustomerHandler(fake).Register(rec,
+		customerRequest(http.MethodPost, "/api/v1/public/customers/register",
+			`{"nama":"Sari","email":"bukan-email","telepon":"123","password":"password-kuat"}`))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d body %s", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	for _, want := range []string{`"code":"VALIDATION_ERROR"`, `"email":"format email tidak valid"`, `"telepon":`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("body validasi tidak memuat %s: %s", want, body)
+		}
 	}
 }
 

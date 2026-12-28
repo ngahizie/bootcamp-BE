@@ -60,7 +60,10 @@ func (e *ValidationError) Error() string {
 
 // ErrConflict dikembalikan saat nilai unik (email/telepon pelanggan) sudah
 // dipakai akun lain. Handler memetakannya menjadi 409 CONFLICT generik agar
-// tidak membocorkan field mana yang bertabrakan.
+// tidak membocorkan field mana yang bertabrakan. Khusus register publik,
+// service menelan error ini menjadi respons 202 generik anti-enumerasi
+// (issue #63); 409 tersisa untuk jalur terautentikasi/terverifikasi
+// (PATCH /me, linking Google subject lain).
 var ErrConflict = errors.New("conflict")
 
 // ErrGoogleNotConfigured dikembalikan saat login Google dipakai tetapi
