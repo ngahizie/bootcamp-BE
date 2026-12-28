@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/ngahizie/bootcamp-be/internal/domain"
@@ -16,6 +17,12 @@ const (
 	minCustomerNameLength = 2
 	maxCustomerNameLength = 120
 	maxBookingNoteLength  = 250
+	// MaxOnlineBookingHorizonDays membatasi booking online maksimal
+	// sejauh ini dari hari ini menurut zona usaha (pentest #15, issue
+	// #59). Tanpa batas, tanggal tahun 9999 diterima dan hoarding lintas
+	// tanggal jauh tidak terbatas. Walk-in admin tidak dibatasi horizon
+	// ini karena dibuat operator tepercaya di lokasi.
+	MaxOnlineBookingHorizonDays = 90
 )
 
 // BookingStore adalah kontrak penyimpanan booking yang dibutuhkan
@@ -215,6 +222,24 @@ func (s *BookingService) createBooking(
 			}
 			if business.RejectsNewBooking(date, now.In(location).Format("2006-01-02")) {
 				return domain.ErrStoreClosed
+			}
+			if source == domain.BookingSourceOnline {
+				parsedDate, err := timeutil.ParseDate(date)
+				if err != nil {
+					return &domain.ValidationError{Details: map[string]string{
+						"tanggal": "format tanggal harus YYYY-MM-DD yang valid",
+					}}
+				}
+				today := now.In(location)
+				horizon := time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, location).
+					AddDate(0, 0, MaxOnlineBookingHorizonDays)
+				// parsedDate tengah malam UTC; bandingkan tanggal kalendernya
+				// terhadap horizon tanggal kalender zona usaha.
+				if parsedDate.Format("2006-01-02") > horizon.Format("2006-01-02") {
+					return &domain.ValidationError{Details: map[string]string{
+						"tanggal": "booking online maksimal 90 hari dari hari ini",
+					}}
+				}
 			}
 			return ValidateBookingWindow(BookingWindowInput{
 				Business:               business,

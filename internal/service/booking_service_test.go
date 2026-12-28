@@ -241,3 +241,31 @@ func TestBookingService_UpdateStatusStateMachine(t *testing.T) {
 		t.Errorf("id rusak err = %v, want ErrNotFound", err)
 	}
 }
+
+// Pentest #15 (issue #59): booking online dibatasi horizon 90 hari dari
+// hari ini (clock tes 2026-12-22); walk-in admin tidak dibatasi horizon.
+func TestBookingService_OnlineHorizon(t *testing.T) {
+	svc := newTestBookingService(&fakeBookingStore{})
+	input := validWalkInInput()
+	input.NoWA = slotStrPtr("0812-3456-7890")
+
+	input.Tanggal = slotStrPtr("2027-03-21") // +89 hari, Minggu (bukan libur)
+	if _, err := svc.CreateOnlineBooking(context.Background(), slotTestBusinessID, nil, input); err != nil {
+		t.Errorf("booking online dalam horizon harus lolos: %v", err)
+	}
+	input.Tanggal = slotStrPtr("2027-03-23") // +91 hari
+	_, err := svc.CreateOnlineBooking(context.Background(), slotTestBusinessID, nil, input)
+	var validationErr *domain.ValidationError
+	if !errors.As(err, &validationErr) || validationErr.Details["tanggal"] == "" {
+		t.Errorf("booking online lewat horizon err = %v, want ValidationError tanggal", err)
+	}
+	input.Tanggal = slotStrPtr("9999-12-31")
+	if _, err := svc.CreateOnlineBooking(context.Background(), slotTestBusinessID, nil, input); err == nil {
+		t.Error("booking online tahun 9999 harus ditolak")
+	}
+	// Walk-in tanggal jauh tetap boleh (operator tepercaya).
+	input.Tanggal = slotStrPtr("2027-03-23")
+	if _, err := svc.CreateWalkInBooking(context.Background(), slotTestBusinessID, input); err != nil {
+		t.Errorf("walk-in lewat horizon online harus tetap lolos: %v", err)
+	}
+}

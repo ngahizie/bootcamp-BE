@@ -13,6 +13,9 @@ func SecurityHeaders(production bool) func(http.Handler) http.Handler {
 			header.Set("Referrer-Policy", "strict-origin-when-cross-origin")
 			header.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 			header.Set("Cross-Origin-Opener-Policy", "same-origin")
+			// API hanya mengirim JSON; CSP paling ketat mencegah response
+			// disalahgunakan sebagai dokumen aktif (pentest #15, issue #65).
+			header.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
 			if production || r.TLS != nil {
 				header.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 			}

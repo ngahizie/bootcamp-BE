@@ -142,6 +142,18 @@ func TestFromLookup_ProductionRules(t *testing.T) {
 		}
 	})
 
+	// Pentest #15 (issue #61): production menolak COOKIE_SECURE=false.
+	t.Run("rejects insecure cookie in production", func(t *testing.T) {
+		env := baseEnv()
+		env["APP_ENV"] = "production"
+		env["CORS_ALLOWED_ORIGINS"] = "https://app.example.id"
+		env["COOKIE_SECURE"] = "false"
+		_, err := FromLookup(testLookup(env))
+		if err == nil || !strings.Contains(err.Error(), "COOKIE_SECURE must be true in production") {
+			t.Fatalf("err = %v, want COOKIE_SECURE production error", err)
+		}
+	})
+
 	t.Run("allows http loopback origin in production", func(t *testing.T) {
 		for _, origins := range []string{
 			"https://app.example.id,http://localhost:5173",
