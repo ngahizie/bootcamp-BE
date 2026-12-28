@@ -61,6 +61,16 @@ Catat keputusan teknis yang mengikat di sini. Jangan diam-diam menyimpang dari k
 - **Alasan:** IP bersama (NAT/UAT satu jaringan) membuat batas login per IP murni cepat `429` untuk pengguna sah (#48), sementara batas per identifier saja membuka password spraying; kombinasi keduanya menyeimbangkan anti-brute-force dan UAT. Redis/shared store belum sepadan untuk MVP satu instance/demo.
 - **Konsekuensi/batas:** kuota hanya per instance proses — restart mengosongkan kuota, instance paralel (termasuk instance serverless Vercel) masing-masing punya kuota sendiri sehingga batas efektif bisa berlipat. **Follow-up:** bila deployment menjadi multi-instance persisten atau ada serangan terdistribusi, pindahkan limiter ke Redis/shared store (kunci dan semantik token bucket yang sama), dan pertimbangkan CAPTCHA/lockout per akun. Sampai saat itu jangan mengklaim batas ini sebagai batas global.
 
+### ADR-010 — Pinning Toolchain Go, govulncheck CI, dan Base Image Docker
+- **Status:** Accepted (issue #66, tindak lanjut pentest #15).
+- **Keputusan:**
+  1. `go.mod` memuat `toolchain go1.26.12`. Runtime Go Vercel mengambil versi dari direktif `go`/`toolchain` di `go.mod` (toolchain didahulukan), jadi deployment produksi terpin ke patch yang sama dengan jalur CI `setup-go 1.26` yang terbukti `govulncheck`: *No vulnerabilities found*. Ini bukti verifikasi runtime produksi yang diminta #66; preview deployment PR yang hijau membuktikan Vercel menerima toolchain tersebut.
+  2. CI memin `govulncheck@v1.11.0` (sebelumnya v1.1.4 yang panic di Go 1.27).
+  3. Base image Docker dipin patch eksplisit + digest: `golang:1.26.12-alpine@sha256:4d2cf55d…`, bukan tag floating.
+  4. Ketiga pin (toolchain `go.mod`, govulncheck CI, base image Docker) dinaikkan bersamaan saat ada rilis patch Go baru atau temuan govulncheck, dalam satu PR agar tidak drift.
+- **Alasan:** hasil govulncheck bergantung patch level stdlib (Go 1.27.2 melaporkan 6 kerentanan terjangkau, Go 1.26.12 bersih); tanpa pin eksplisit, runtime produksi bisa diam-diam memakai patch rentan.
+- **Konsekuensi/batas:** pin digest Docker harus diperbarui manual; toolchain yang lebih baru dari dukungan Vercel akan menggagalkan preview deployment — itu sinyal untuk menahan kenaikan sampai Vercel mendukungnya.
+
 ## Open Decisions (Butuh Konfirmasi Pemilik Proyek)
 
 | ID | Topik | Usulan default | Status | Dampak bila salah |
