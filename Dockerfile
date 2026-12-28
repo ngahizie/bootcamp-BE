@@ -1,6 +1,8 @@
 # syntax=docker/dockerfile:1
 
-FROM golang:1.25-alpine AS build
+# Pin patch exact dan sinkronkan dengan direktif go di go.mod (ADR-010);
+# naikkan keduanya bersamaan saat ada patch keamanan Go.
+FROM golang:1.26.12-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
