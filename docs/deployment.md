@@ -4,7 +4,7 @@ Dokumen ini menjelaskan cara menjalankan backend secara lokal dan checklist rili
 
 ## 1. Prasyarat
 
-- Go 1.25+ (lokal terverifikasi 1.27.2)
+- Go 1.26.12+ (sesuai `toolchain` di `go.mod`; lokal terverifikasi 1.27.2)
 - PostgreSQL 16+ (lokal terverifikasi 18.3) dengan ekstensi `pgcrypto` dan `btree_gist` tersedia
 - CLI `golang-migrate` (`migrate`) — terpasang di lokal; atau jalankan lewat container
 - `govulncheck` (opsional tapi wajib dijalankan sebelum rilis bila tersedia)
@@ -111,6 +111,8 @@ Keputusan: ADR-008 di `decisions.md`. Backend Go di Vercel (preset Go, region `s
 3. Kode memakai pgx `QueryExecModeExec` khusus port 6543 (transaction pooler tidak mendukung named prepared statement).
 4. Verifikasi `GET /healthz` menjawab `200 {"status":"ok","database":"up",...}` dan route tidak dikenal menjawab 404 JSON aplikasi.
 5. Ingat batasnya: runtime Go Vercel masih Beta/serverless, rate limit in-memory per instance, tidak ada background job persisten.
+6. **Versi Go produksi = direktif `toolchain` di `go.mod`** (Vercel membaca versi dari `go.mod`, `toolchain` didahulukan atas direktif `go`). Vercel **tidak** menaikkan patch sendiri, jadi patch keamanan Go wajib dibump manual: naikkan `toolchain` di `go.mod` + tag/digest `golang:<versi>-alpine` di `Dockerfile` + pin govulncheck CI dalam satu PR (ADR-010), merge, lalu verifikasi build log deployment produksi memuat `Using Go <versi> (from go.mod)` dan `GET /healthz` tetap 200.
+   - Bukti verifikasi 28 Desember 2026 (issue #66): deployment produksi `dpl_9HWpRW5wQVDcZicxAob9B5XRK8Ck` (main `47af355`, alias `api.vii.web.id`, READY) build log-nya memuat `Using Go 1.25.0 (from go.mod)` — produksi saat itu memakai Go 1.25.0 persis seperti `go.mod` lama, **di bawah** patch aman. `GET https://api.vii.web.id/healthz` menjawab 200 tetapi tidak memuat versi Go, jadi bukti versi hanya dari build log. Perbaikan #66 (PR #70) memin `toolchain go1.26.12`; build log deployment sesudahnya wajib menunjukkan versi itu sebagai bukti penutup.
 
 ### 7.3 Fallback Railway
 
@@ -134,6 +136,7 @@ Jika Vercel tidak bisa dipakai: buat service Railway dari repo ini — `railway.
    - HTTPS aktif di reverse proxy/platform; HSTS aktif; security headers & CORS diverifikasi.
    - Rate limiter aktif; jika multi-instance, catat batas in-memory dan rencanakan shared store (Redis) sebagai follow-up.
    - `govulncheck ./...` bersih; temuan pentest akhir sudah ditriase/diperbaiki.
+   - Versi Go produksi terverifikasi dari build log deployment terakhir (`Using Go <versi> (from go.mod)`) dan patch-nya masih yang terbaru di jalurnya (lihat §7.2 butir 6, ADR-010).
    - Log tidak memuat PII/secret; `request_id` terlihat di response error.
 4. **Operasional**
    - `GET /healthz` dipantau uptime monitor.

@@ -6,10 +6,10 @@ Backend **Sistem Reservasi & Antrean UMKM (MVP)** — Go + PostgreSQL.
 
 ## Teknologi
 
-- Go 1.25+ (lokal terverifikasi 1.27.2)
+- Go 1.26.12+ (sesuai `toolchain` di `go.mod`; lokal terverifikasi 1.27.2)
 - PostgreSQL 16+ (lokal terverifikasi 18.3), ekstensi `pgcrypto` dan `btree_gist`
 - `chi/v5`, `pgx/v5` (`pgxpool`), `golang-migrate`, `log/slog`
-- Docker multi-stage (`golang:1.25-alpine` → `distroless/static-debian12:nonroot`)
+- Docker multi-stage (`golang:1.26.12-alpine` → `distroless/static-debian12:nonroot`)
 
 ## Menjalankan di Lokal
 
