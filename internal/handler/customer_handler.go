@@ -16,7 +16,7 @@ import (
 
 // CustomerService adalah kontrak layanan pelanggan yang dibutuhkan handler.
 type CustomerService interface {
-	Register(ctx context.Context, in service.RegisterInput) (service.CustomerLoginResult, error)
+	Register(ctx context.Context, in service.RegisterInput) error
 	Login(ctx context.Context, identifier, password string) (service.CustomerLoginResult, error)
 	GoogleLogin(ctx context.Context, code, redirectURI string) (service.CustomerLoginResult, error)
 	Me(ctx context.Context, identity service.CustomerIdentity) (domain.Customer, error)
@@ -89,7 +89,21 @@ func (h *CustomerHandler) writeSession(w http.ResponseWriter, status int, result
 	}, nil)
 }
 
-// Register membuat akun pelanggan lokal dan langsung memasang sesi.
+// registerAcceptedMessage adalah satu-satunya body sukses register,
+// identik untuk akun baru maupun email/telepon yang sudah terdaftar
+// (anti-enumerasi issue #63). Pesan ini tidak menyatakan akun dibuat
+// atau sudah ada; ia mengarahkan kedua kasus ke login.
+const registerAcceptedMessage = "Pendaftaran diterima. Silakan masuk dengan email atau nomor telepon dan password yang Anda daftarkan. Jika Anda sudah punya akun, silakan masuk dengan password lama atau gunakan login Google."
+
+// Register menerima pendaftaran pelanggan lokal.
+//
+// Respons sukses selalu 202 dengan body generik yang sama dan TANPA
+// cookie sesi, baik akun baru dibuat maupun email/telepon sudah
+// terdaftar, agar endpoint ini tidak bisa dipakai menguji keberadaan
+// identifier (pentest P15-08). Register karena itu tidak auto-login;
+// FE mengarahkan pengguna ke halaman login setelah 202. Kesalahan
+// format tetap 400 dengan detail per field. Rate limit per IP di router
+// (security.md §6.1) tetap berlaku untuk semua percobaan.
 func (h *CustomerHandler) Register(w http.ResponseWriter, r *http.Request) {
 	NoStore(w)
 	var req registerRequest
@@ -97,15 +111,16 @@ func (h *CustomerHandler) Register(w http.ResponseWriter, r *http.Request) {
 		writeDecodeError(w, err)
 		return
 	}
-	result, err := h.customers.Register(r.Context(), service.RegisterInput{
+	if err := h.customers.Register(r.Context(), service.RegisterInput{
 		Nama: req.Nama, Email: req.Email, Telepon: req.Telepon,
 		Kota: req.Kota, Password: req.Password,
-	})
-	if err != nil {
+	}); err != nil {
 		writeServiceError(w, r, h.logger, err)
 		return
 	}
-	h.writeSession(w, http.StatusCreated, result)
+	WriteSuccess(w, http.StatusAccepted, map[string]any{
+		"message": registerAcceptedMessage,
+	}, nil)
 }
 
 // Login masuk dengan identifier email/telepon + password.

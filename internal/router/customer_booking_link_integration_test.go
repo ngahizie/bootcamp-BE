@@ -60,24 +60,28 @@ func TestCustomerBookingLink_EndToEnd(t *testing.T) {
 	ctx := context.Background()
 	date := futureDateNotWeekday(7, time.Monday)
 
-	// Register lalu login pelanggan agar cookie sesi berasal dari alur login.
+	// Register membalas 202 generik tanpa sesi (anti-enumerasi #63);
+	// sesi dan customer_id berasal dari login berikutnya.
 	rec := doRequest(t, handler, http.MethodPost, "/api/v1/public/customers/register",
 		`{"nama":"Sari Pelanggan","email":"sari@example.com","telepon":"081234567890",`+
 			`"kota":"Cianjur","password":"password-kuat"}`, nil, "")
-	if rec.Code != http.StatusCreated {
+	if rec.Code != http.StatusAccepted {
 		t.Fatalf("register status %d body %s", rec.Code, rec.Body.String())
 	}
-	var registered customerSessionEnvelope
-	if err := json.Unmarshal(rec.Body.Bytes(), &registered); err != nil || registered.Data.Customer.ID == "" {
-		t.Fatalf("decode register: %v body %s", err, rec.Body.String())
+	if cookie := rec.Header().Get("Set-Cookie"); cookie != "" {
+		t.Fatalf("register tidak boleh memasang cookie sesi: %s", cookie)
 	}
-	customerID := registered.Data.Customer.ID
 
 	rec = doRequest(t, handler, http.MethodPost, "/api/v1/public/customers/login",
 		`{"identifier":"sari@example.com","password":"password-kuat"}`, nil, "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("login status %d body %s", rec.Code, rec.Body.String())
 	}
+	var registered customerSessionEnvelope
+	if err := json.Unmarshal(rec.Body.Bytes(), &registered); err != nil || registered.Data.Customer.ID == "" {
+		t.Fatalf("decode login: %v body %s", err, rec.Body.String())
+	}
+	customerID := registered.Data.Customer.ID
 	customerSession := customerCookieFrom(t, rec)
 
 	postBooking := func(cookie *http.Cookie, jam, nama, wa string) (int, publicBookingEnvelope, string) {
@@ -187,8 +191,13 @@ func TestCustomerBookingLink_EndToEnd(t *testing.T) {
 	// Pelanggan lain tidak melihat booking siapa pun dari skenario di atas.
 	rec = doRequest(t, handler, http.MethodPost, "/api/v1/public/customers/register",
 		`{"nama":"Budi Lain","email":"budi@example.com","password":"password-kuat"}`, nil, "")
-	if rec.Code != http.StatusCreated {
+	if rec.Code != http.StatusAccepted {
 		t.Fatalf("register pelanggan lain status %d body %s", rec.Code, rec.Body.String())
+	}
+	rec = doRequest(t, handler, http.MethodPost, "/api/v1/public/customers/login",
+		`{"identifier":"budi@example.com","password":"password-kuat"}`, nil, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("login pelanggan lain status %d body %s", rec.Code, rec.Body.String())
 	}
 	otherSession := customerCookieFrom(t, rec)
 	envelope, historyBody = history(otherSession)

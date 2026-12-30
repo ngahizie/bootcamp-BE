@@ -63,20 +63,25 @@ func TestCustomerRepository_Integration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	registered, err := svc.Register(ctx, service.RegisterInput{
+	if err := svc.Register(ctx, service.RegisterInput{
 		Nama: "Sari", Email: "sari@example.com", Telepon: "081234567890",
 		Kota: "Cianjur", Password: "password-kuat",
-	})
-	if err != nil {
+	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Login(ctx, "081234567890", "password-kuat"); err != nil {
+	registered, err := svc.Login(ctx, "081234567890", "password-kuat")
+	if err != nil {
 		t.Fatalf("login telepon: %v", err)
 	}
-	if _, err := svc.Register(ctx, service.RegisterInput{
-		Nama: "Sari Lagi", Email: "sari@example.com", Password: "password-kuat",
-	}); !errors.Is(err, domain.ErrConflict) {
-		t.Fatalf("duplikat email: err = %v", err)
+	// Anti-enumerasi #63: duplikat email/telepon di PostgreSQL nyata
+	// selesai tanpa error, sama seperti pendaftaran baru.
+	for _, in := range []service.RegisterInput{
+		{Nama: "Sari Lagi", Email: "sari@example.com", Password: "password-lain"},
+		{Nama: "Sari Lagi", Email: "lain@example.com", Telepon: "081234567890", Password: "password-lain"},
+	} {
+		if err := svc.Register(ctx, in); err != nil {
+			t.Fatalf("duplikat %+v: err = %v", in.Email, err)
+		}
 	}
 	kota := "Bandung"
 	updated, err := svc.UpdateProfile(ctx,
@@ -99,9 +104,12 @@ func TestCustomerRepository_Integration(t *testing.T) {
 		VALUES ($1, 'Potong', 20000, 30) RETURNING id::text`, bizID).Scan(&svcID); err != nil {
 		t.Fatal(err)
 	}
-	other, err := svc.Register(ctx, service.RegisterInput{
+	if err := svc.Register(ctx, service.RegisterInput{
 		Nama: "Budi", Email: "budi@example.com", Password: "password-kuat",
-	})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	other, err := svc.Login(ctx, "budi@example.com", "password-kuat")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -162,6 +162,34 @@ Status issue #13/#48: rate limiting §6.1 (termasuk login per IP+identifier dan 
   rate limit register per IP, kegagalan login per IP+identifier (§6.1), dan login Google tidak bergantung
   telepon. Verifikasi OTP adalah follow-up sebelum telepon dipakai
   sebagai bukti kepemilikan apa pun.
+- **Register anti-enumerasi (issue #63, pentest P15-08):** respons
+  register tidak membedakan akun baru dari email/telepon yang sudah
+  terdaftar — keduanya `202` dengan body generik yang persis sama,
+  tanpa cookie sesi dan tanpa objek customer. Password selalu di-hash
+  Argon2id sebelum percobaan insert (termasuk duplikat) agar biaya
+  waktu kedua jalur setara; tidak ada cek keberadaan yang shortcut
+  sebelum hashing. Percobaan duplikat tidak mengubah akun existing.
+  Validasi format tetap `400` per field karena format adalah properti
+  input pengirim, bukan keberadaan akun. Rate limit register yang ada
+  (5 req/menit/IP, §6.1) tetap berlaku untuk semua percobaan dan
+  membatasi probing; batas in-memory per instance (ADR-009) berarti
+  penyerang terdistribusi banyak IP tidak tertahan limiter saja —
+  residual yang sama seperti login, mitigasi lanjutan CAPTCHA/shared
+  store/verifikasi identifier di luar MVP.
+  **Trade-off UX (disengaja, ADR-011):** register tidak lagi
+  auto-login dan tidak lagi memberi tahu "sudah terdaftar", karena
+  sesi/pesan khusus akun baru adalah pembeda yang membocorkan
+  keberadaan identifier. Pengguna baru satu langkah ekstra (login
+  setelah register); pengguna lama yang lupa sudah terdaftar diarahkan
+  pesan generik untuk masuk dengan password lama/login Google, bukan
+  membuat akun kedua. FE wajib menyesuaikan alur register → halaman
+  login + menampilkan `message` sebelum perubahan ini di-deploy;
+  tanpa penyesuaian FE, pengguna baru akan terlihat "berhasil" tetapi
+  belum login. Alternatif yang ditolak: sesi/pesan palsu untuk
+  duplikat (terbedakan lewat `/me` berikutnya dan menyesatkan
+  pengguna sah), dan mempertahankan `409` (enumerasi tetap terbuka).
+  Perbaikan penuh jangka panjang tetap verifikasi email/telepon
+  (tautan/OTP) sebelum akun aktif.
 - Ganti email/telepon lewat `PATCH /customers/me` wajib re-auth
   `current_password` untuk akun berpassword. Email akun tertaut Google
   tidak bisa diganti di API (terikat identitas Google). Telepon akun
