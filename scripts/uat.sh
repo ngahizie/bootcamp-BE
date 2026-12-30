@@ -12,8 +12,8 @@ set -u
 
 BASE_URL="${BASE_URL:-http://localhost:8080}"
 ORIGIN="${ORIGIN:-http://localhost:5173}"
-ADMIN_EMAIL="${ADMIN_EMAIL:-demo.barber@siram.demo}"
-ADMIN_PASSWORD="${ADMIN_PASSWORD:-DemoSIRAM123}"
+ADMIN_EMAIL="${ADMIN_EMAIL:-barber@demo.id}"
+ADMIN_PASSWORD="${ADMIN_PASSWORD:-demo123}"
 SLUG="${SLUG:-demo-barber-cianjur}"
 
 WORK_DIR="$(mktemp -d)"

@@ -17,7 +17,7 @@ import (
 	"github.com/ngahizie/bootcamp-be/internal/service"
 )
 
-const demoPassword = "DemoSIRAM123"
+const demoPassword = "demo123"
 
 // errProductionEnv menolak seeder pada APP_ENV=production sebelum koneksi DB
 // dibuka sehingga tidak ada baris yang tertulis.
@@ -44,9 +44,9 @@ type svc struct {
 }
 
 var shops = []shop{
-	{"demo-barber-cianjur", "Demo Barber Cianjur", "Barbershop demo untuk UAT SIRAM.", "Jl. Siliwangi No. 1, Cianjur", "6281200000001", "fashion-style", "Cianjur", "https://images.unsplash.com/photo-1503951914875-452162b0f3f1?w=800", -6.8174, 107.1425, 4.8, 128, "09:00", "21:00", "12:00", "13:00", "demo.barber@siram.demo", []svc{{"Potong Rambut", 35000, 30}, {"Potong + Keramas", 50000, 45}, {"Cukur Jenggot", 25000, 20}}},
-	{"demo-klinik-sehat", "Demo Klinik Sehat Bandung", "Klinik demo untuk UAT SIRAM.", "Jl. Asia Afrika No. 2, Bandung", "6281200000002", "health", "Bandung", "https://images.unsplash.com/photo-1666214280557-f1b5022eb634?w=800", -6.9219, 107.6071, 4.9, 256, "08:00", "20:00", "12:00", "13:00", "demo.klinik@siram.demo", []svc{{"Konsultasi Umum", 75000, 30}, {"Pemeriksaan Gigi", 100000, 45}, {"Fisioterapi", 150000, 60}}},
-	{"demo-kafe-senja", "Demo Kafe Senja Cianjur", "Kafe demo untuk UAT SIRAM.", "Jl. HOS Cokroaminoto No. 3, Cianjur", "6281200000003", "restaurant-cafe", "Cianjur", "https://images.unsplash.com/photo-1554118811-1e0d58224f24?w=800", -6.8220, 107.1400, 4.7, 89, "10:00", "22:00", "15:00", "16:00", "demo.kafe@siram.demo", []svc{{"Meja Reguler (2 orang)", 0, 60}, {"Meja Keluarga (6 orang)", 0, 90}, {"Ruang Meeting Kecil", 50000, 120}}},
+	{"demo-barber-cianjur", "Demo Barber Cianjur", "Barbershop demo untuk UAT SIRAM.", "Jl. Siliwangi No. 1, Cianjur", "6281200000001", "fashion-style", "Cianjur", "https://images.unsplash.com/photo-1503951914875-452162b0f3f1?w=800", -6.8174, 107.1425, 4.8, 128, "09:00", "21:00", "12:00", "13:00", "barber@demo.id", []svc{{"Potong Rambut", 35000, 30}, {"Potong + Keramas", 50000, 45}, {"Cukur Jenggot", 25000, 20}}},
+	{"demo-klinik-sehat", "Demo Klinik Sehat Bandung", "Klinik demo untuk UAT SIRAM.", "Jl. Asia Afrika No. 2, Bandung", "6281200000002", "health", "Bandung", "https://images.unsplash.com/photo-1666214280557-f1b5022eb634?w=800", -6.9219, 107.6071, 4.9, 256, "08:00", "20:00", "12:00", "13:00", "klinik@demo.id", []svc{{"Konsultasi Umum", 75000, 30}, {"Pemeriksaan Gigi", 100000, 45}, {"Fisioterapi", 150000, 60}}},
+	{"demo-kafe-senja", "Demo Kafe Senja Cianjur", "Kafe demo untuk UAT SIRAM.", "Jl. HOS Cokroaminoto No. 3, Cianjur", "6281200000003", "restaurant-cafe", "Cianjur", "https://images.unsplash.com/photo-1554118811-1e0d58224f24?w=800", -6.8220, 107.1400, 4.7, 89, "10:00", "22:00", "15:00", "16:00", "kafe@demo.id", []svc{{"Meja Reguler (2 orang)", 0, 60}, {"Meja Keluarga (6 orang)", 0, 90}, {"Ruang Meeting Kecil", 50000, 120}}},
 }
 
 // demoBookingCodes adalah kode booking contoh tetap; dihapus lalu disisipkan
@@ -147,6 +147,51 @@ func demoBookings(now time.Time, custLocal, custGoogle *string) []demoBooking {
 	}
 }
 
+// legacyDemoEmails memetakan email demo lama (panjang) ke email pendek yang
+// dipakai live, agar seed ulang memigrasikan akun lama alih-alih membuat
+// akun ganda yang berkonflik telepon/google_sub.
+var legacyDemoAdminEmails = map[string]string{
+	"demo.barber@siram.demo": "barber@demo.id",
+	"demo.klinik@siram.demo": "klinik@demo.id",
+	"demo.kafe@siram.demo":   "kafe@demo.id",
+}
+
+var legacyDemoCustomerEmails = map[string]string{
+	"demo.pelanggan@siram.demo": "pelanggan@demo.id",
+	"demo.google@siram.demo":    "google@demo.id",
+}
+
+// migrateLegacyDemoAccounts memindahkan akun demo lama ke email pendek.
+// Bila akun pendek sudah ada, booking pelanggan lama diarahkan ke akun
+// pendek lalu akun lama dihapus; bila belum, email lama diganti di tempat
+// (id dipertahankan). Idempotent: tanpa akun lama, tidak ada perubahan.
+func migrateLegacyDemoAccounts(ctx context.Context, tx pgx.Tx) error {
+	for legacy, short := range legacyDemoAdminEmails {
+		if _, err := tx.Exec(ctx, `DELETE FROM users WHERE email=$1
+AND EXISTS (SELECT 1 FROM users WHERE email=$2)`, legacy, short); err != nil {
+			return fmt.Errorf("hapus admin demo lama %s: %w", legacy, err)
+		}
+		if _, err := tx.Exec(ctx, `UPDATE users SET email=$2 WHERE email=$1`, legacy, short); err != nil {
+			return fmt.Errorf("migrasi admin demo %s: %w", legacy, err)
+		}
+	}
+	for legacy, short := range legacyDemoCustomerEmails {
+		if _, err := tx.Exec(ctx, `UPDATE bookings SET customer_id=(SELECT id FROM customers WHERE email=$2)
+WHERE customer_id=(SELECT id FROM customers WHERE email=$1)
+AND EXISTS (SELECT 1 FROM customers WHERE email=$2)`, legacy, short); err != nil {
+			return fmt.Errorf("arahkan booking pelanggan demo lama %s: %w", legacy, err)
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM customers WHERE email=$1
+AND EXISTS (SELECT 1 FROM customers WHERE email=$2)`, legacy, short); err != nil {
+			return fmt.Errorf("hapus pelanggan demo lama %s: %w", legacy, err)
+		}
+		if _, err := tx.Exec(ctx, `UPDATE customers SET email=$2 WHERE email=$1`, legacy, short); err != nil {
+			return fmt.Errorf("migrasi pelanggan demo %s: %w", legacy, err)
+		}
+	}
+	return nil
+}
+
 // seedDemo menulis seluruh data demo dalam satu transaksi idempotent.
 // Semua error dikembalikan (bukan log.Fatal) sehingga transaksi di-rollback
 // dan pemanggil (main/test) bisa memutuskan.
@@ -160,6 +205,9 @@ func seedDemo(ctx context.Context, conn *pgx.Conn, now time.Time) error {
 		return fmt.Errorf("begin: %w", err)
 	}
 	defer tx.Rollback(ctx)
+	if err := migrateLegacyDemoAccounts(ctx, tx); err != nil {
+		return err
+	}
 
 	bizIDs := map[string]string{}
 	svcIDs := map[string]string{}
@@ -206,12 +254,12 @@ SELECT $1,'Istirahat',$2,$3 WHERE NOT EXISTS (SELECT 1 FROM business_break_windo
 
 	var custLocal, custGoogle string
 	if err := tx.QueryRow(ctx, `INSERT INTO customers (nama,email,telepon,kota,password_hash,provider,needs_profile_completion)
-VALUES ('Pelanggan Demo','demo.pelanggan@siram.demo','6281200000010','Cianjur',$1,'local',FALSE)
+VALUES ('Pelanggan Demo','pelanggan@demo.id','6281200000010','Cianjur',$1,'local',FALSE)
 ON CONFLICT (email) DO UPDATE SET nama=EXCLUDED.nama,telepon=EXCLUDED.telepon,kota=EXCLUDED.kota,password_hash=EXCLUDED.password_hash,provider='local',google_sub=NULL,needs_profile_completion=FALSE RETURNING id`, hash).Scan(&custLocal); err != nil {
 		return fmt.Errorf("customer lokal: %w", err)
 	}
 	if err := tx.QueryRow(ctx, `INSERT INTO customers (nama,email,telepon,kota,provider,google_sub,needs_profile_completion)
-VALUES ('Pelanggan Google Demo','demo.google@siram.demo','6281200000011','Bandung','google','demo-google-sub-001',FALSE)
+VALUES ('Pelanggan Google Demo','google@demo.id','6281200000011','Bandung','google','demo-google-sub-001',FALSE)
 ON CONFLICT (email) DO UPDATE SET nama=EXCLUDED.nama,telepon=EXCLUDED.telepon,kota=EXCLUDED.kota,password_hash=NULL,provider='google',google_sub=EXCLUDED.google_sub,needs_profile_completion=FALSE RETURNING id`).Scan(&custGoogle); err != nil {
 		return fmt.Errorf("customer google: %w", err)
 	}

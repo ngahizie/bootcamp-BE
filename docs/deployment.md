@@ -69,7 +69,7 @@ curl http://localhost:8080/healthz
 ```
 Ekspektasi: `{"status":"ok","database":"up","timezone":"Asia/Jakarta"}`.
 
-`make seed` menjalankan `cmd/seed` (idempotent, menolak `APP_ENV=production`); akun demo lokal ada di `docs/demo-accounts.md` (`demo.barber@siram.demo` / `DemoSIRAM123`, hash Argon2id). **Jangan pakai kredensial demo di produksi.** Setelah server lokal jalan, `BASE_URL=http://localhost:8080 make uat` menjalankan skrip UAT backend (`scripts/uat.sh`); hasil UAT tercatat di `docs/uat-report.md`.
+`make seed` menjalankan `cmd/seed` (idempotent, menolak `APP_ENV=production`); akun demo lokal ada di `docs/demo-accounts.md` (`barber@demo.id` / `demo123`, hash Argon2id). **Jangan pakai kredensial demo di produksi.** Setelah server lokal jalan, `BASE_URL=http://localhost:8080 make uat` menjalankan skrip UAT backend (`scripts/uat.sh`); hasil UAT tercatat di `docs/uat-report.md`.
 
 ## 5. Menjalankan Tes
 

@@ -264,7 +264,7 @@ func TestSeedDemoIdempotent(t *testing.T) {
 	// Password admin tersimpan sebagai hash Argon2id, bukan plaintext.
 	var hash string
 	if err := pool.QueryRow(ctx,
-		`SELECT password_hash FROM users WHERE email = 'demo.barber@siram.demo'`).Scan(&hash); err != nil {
+		`SELECT password_hash FROM users WHERE email = 'barber@demo.id'`).Scan(&hash); err != nil {
 		t.Fatalf("query admin hash: %v", err)
 	}
 	if !strings.HasPrefix(hash, "$argon2id$") || strings.Contains(hash, demoPassword) {
@@ -278,5 +278,67 @@ func TestSeedDemoIdempotent(t *testing.T) {
 	}
 	if after := countAll(); after["bookings"] != second["bookings"] || after["businesses"] != second["businesses"] {
 		t.Errorf("seed production mengubah data: %v -> %v", second, after)
+	}
+}
+
+// TestSeedDemoMigratesLegacyAccounts memastikan seed di atas data demo lama
+// (email panjang) memigrasikan akun ke email pendek tanpa ganda dan tanpa
+// konflik telepon/google_sub, termasuk saat akun pendek sudah ada.
+func TestSeedDemoMigratesLegacyAccounts(t *testing.T) {
+	dsn := testDatabaseURL(t)
+	ctx := context.Background()
+	env := map[string]string{"APP_ENV": "development", "DATABASE_URL": dsn}
+	getenv := func(key string) string { return env[key] }
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatalf("connect schema: %v", err)
+	}
+	defer pool.Close()
+
+	if err := run(ctx, getenv); err != nil {
+		t.Fatalf("seed awal: %v", err)
+	}
+	// Simulasikan database lama: kembalikan email ke versi panjang.
+	for short, legacy := range map[string]string{
+		"barber@demo.id": "demo.barber@siram.demo", "klinik@demo.id": "demo.klinik@siram.demo",
+		"kafe@demo.id": "demo.kafe@siram.demo",
+	} {
+		if _, err := pool.Exec(ctx, `UPDATE users SET email=$2 WHERE email=$1`, short, legacy); err != nil {
+			t.Fatalf("simulasi admin lama %s: %v", legacy, err)
+		}
+	}
+	for short, legacy := range map[string]string{
+		"pelanggan@demo.id": "demo.pelanggan@siram.demo", "google@demo.id": "demo.google@siram.demo",
+	} {
+		if _, err := pool.Exec(ctx, `UPDATE customers SET email=$2 WHERE email=$1`, short, legacy); err != nil {
+			t.Fatalf("simulasi pelanggan lama %s: %v", legacy, err)
+		}
+	}
+	// Akun pendek pelanggan juga sudah ada (kasus live) dengan telepon lain.
+	if _, err := pool.Exec(ctx, `INSERT INTO customers (nama,email,telepon,kota,password_hash,provider,needs_profile_completion)
+VALUES ('Pelanggan Demo','pelanggan@demo.id','6281200000099','Cianjur','x','local',FALSE)`); err != nil {
+		t.Fatalf("simulasi akun pendek: %v", err)
+	}
+
+	if err := run(ctx, getenv); err != nil {
+		t.Fatalf("seed migrasi: %v", err)
+	}
+	if err := run(ctx, getenv); err != nil {
+		t.Fatalf("seed ulang setelah migrasi: %v", err)
+	}
+	var legacyUsers, legacyCustomers, users, customers int
+	for query, dest := range map[string]*int{
+		`SELECT count(*) FROM users WHERE email LIKE '%@siram.demo'`:     &legacyUsers,
+		`SELECT count(*) FROM customers WHERE email LIKE '%@siram.demo'`: &legacyCustomers,
+		`SELECT count(*) FROM users`:                                     &users,
+		`SELECT count(*) FROM customers`:                                 &customers,
+	} {
+		if err := pool.QueryRow(ctx, query).Scan(dest); err != nil {
+			t.Fatalf("count %q: %v", query, err)
+		}
+	}
+	if legacyUsers != 0 || legacyCustomers != 0 || users != 3 || customers != 2 {
+		t.Errorf("migrasi tidak bersih: legacyUsers=%d legacyCustomers=%d users=%d customers=%d",
+			legacyUsers, legacyCustomers, users, customers)
 	}
 }
